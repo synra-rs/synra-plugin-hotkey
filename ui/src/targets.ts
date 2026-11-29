@@ -1,6 +1,7 @@
 import type { DeviceTarget } from '@synra/client'
 import type { HotkeyHost } from './host'
 import { computed, onScopeDispose, shallowRef } from 'vue'
+import { errorCode } from './host'
 
 export const TARGET_TIMEOUT_MS = 8000
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -55,14 +56,11 @@ export function useTargets(host: HotkeyHost | undefined) {
     pending.value = true
     error.value = ''
     const current = ++generation
-    timer = setTimeout(() => {
-      if (current === generation && !disposed) {
-        invalidate()
-        error.value = 'timeout'
-      }
-    }, TARGET_TIMEOUT_MS)
     try {
-      const answer = await host.device.list()
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), TARGET_TIMEOUT_MS)
+      })
+      const answer = await Promise.race([host.device.list(), timeout])
       if (current === generation && !disposed) {
         devices.value = decodeTargets(answer)
         if (!devices.value.some(device => device.deviceId === selectedId.value))
@@ -70,8 +68,12 @@ export function useTargets(host: HotkeyHost | undefined) {
       }
     }
     catch (reason: unknown) {
-      if (current === generation && !disposed)
-        error.value = reason instanceof Error && reason.message === 'invalid_devices' ? 'invalid_devices' : 'unavailable'
+      if (current === generation && !disposed) {
+        invalidate()
+        error.value = reason instanceof Error && reason.message === 'invalid_devices'
+          ? reason.message
+          : errorCode(reason)
+      }
     }
     finally {
       clearTimeout(timer)

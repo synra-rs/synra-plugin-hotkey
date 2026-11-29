@@ -30,6 +30,7 @@ const orderedShortcuts = computed(() => order.value.flatMap((id) => {
   return shortcut ? [shortcut] : []
 }))
 const targetOnline = computed(() => Boolean(selected.value?.online))
+const hasOnlineComputer = computed(() => devices.value.some(device => device.online))
 const gridStyle = computed(() => ({ '--columns': String(columns.value) }))
 
 function showToast(message: string) {
@@ -221,8 +222,20 @@ onScopeDispose(() => {
         <p v-if="targetsError === 'bridge_unavailable'" class="notice" role="alert">
           请从 Synra 打开此插件。
         </p>
+        <p v-else-if="targetsError === 'timeout'" class="notice" role="alert">
+          读取电脑列表超时，请刷新重试。
+        </p>
+        <p v-else-if="targetsError === 'capability_denied'" class="notice" role="alert">
+          请在 Synra 的插件权限中允许读取设备列表，再返回这里刷新。
+        </p>
         <p v-else-if="targetsError" class="notice" role="alert">
-          暂时无法读取电脑列表，请稍后刷新。
+          无法读取电脑列表，请刷新重试。
+        </p>
+        <p v-else-if="!targetsPending && !devices.length" class="muted" role="status">
+          请先回到 Synra 设备页配对电脑，再返回这里刷新。
+        </p>
+        <p v-else-if="!targetsPending && !hasOnlineComputer" class="muted" role="status">
+          已配对的电脑都离线。请在电脑上打开 Synra，确认设备在同一网络，再刷新。
         </p>
         <p v-else-if="!selected" class="muted" role="status">
           选择一台在线电脑后即可发送快捷键。
