@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultOrder, moveItem, normalizeOrder } from './shortcuts'
+import { chordLabel, defaultOrder, moveItem, normalizeOrder, SHORTCUTS } from './shortcuts'
 
 describe('shortcut ordering', () => {
   it('keeps built-ins and appends missing ids after a saved partial order', () => {
@@ -21,4 +21,13 @@ describe('shortcut ordering', () => {
     expect(moveItem(order, 0, 2).slice(0, 3)).toEqual(['cut', 'paste', 'copy'])
     expect(order.slice(0, 3)).toEqual(['copy', 'cut', 'paste'])
   })
+})
+
+it('displays the chord the receiver uses on the selected platform', () => {
+  const copy = SHORTCUTS.find(shortcut => shortcut.id === 'copy')!
+  const folder = SHORTCUTS.find(shortcut => shortcut.id === 'open-folder')!
+  expect(chordLabel(copy, 'macos')).toBe('Cmd C')
+  expect(chordLabel(folder, 'macos')).toBe('Cmd Shift G')
+  expect(chordLabel(folder, 'linux')).toBe('Super E')
+  expect(chordLabel(folder, 'desktop')).toBe('Win E')
 })

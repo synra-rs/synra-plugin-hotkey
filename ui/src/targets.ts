@@ -33,7 +33,7 @@ export function decodeTargets(value: unknown): DeviceTarget[] {
 
 export function useTargets(host: HotkeyHost | undefined) {
   const devices = shallowRef<DeviceTarget[]>([])
-  const selectedId = shallowRef<DeviceTarget['deviceId'] | ''>('')
+  const selectedId = shallowRef('')
   const selected = computed(() => devices.value.find(device => device.deviceId === selectedId.value))
   const pending = shallowRef(false)
   const error = shallowRef(host ? '' : 'bridge_unavailable')

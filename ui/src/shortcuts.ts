@@ -1,20 +1,19 @@
 export interface Shortcut {
   id: string
   title: string
-  chord: string
-  icon: string
+  key?: string
 }
 
 export const SHORTCUTS: readonly Shortcut[] = [
-  { id: 'copy', title: '复制', chord: 'Ctrl C', icon: 'i-carbon-copy' },
-  { id: 'cut', title: '剪切', chord: 'Ctrl X', icon: 'i-carbon-cut' },
-  { id: 'paste', title: '粘贴', chord: 'Ctrl V', icon: 'i-carbon-paste' },
-  { id: 'undo', title: '撤销', chord: 'Ctrl Z', icon: 'i-carbon-undo' },
-  { id: 'redo', title: '重做', chord: 'Ctrl Y', icon: 'i-carbon-redo' },
-  { id: 'select-all', title: '全选', chord: 'Ctrl A', icon: 'i-carbon-select-window' },
-  { id: 'save', title: '保存', chord: 'Ctrl S', icon: 'i-carbon-save' },
-  { id: 'find', title: '查找', chord: 'Ctrl F', icon: 'i-carbon-search' },
-  { id: 'open-folder', title: '打开文件夹', chord: 'Win E', icon: 'i-carbon-folder' },
+  { id: 'copy', title: '复制', key: 'C' },
+  { id: 'cut', title: '剪切', key: 'X' },
+  { id: 'paste', title: '粘贴', key: 'V' },
+  { id: 'undo', title: '撤销', key: 'Z' },
+  { id: 'redo', title: '重做', key: 'Y' },
+  { id: 'select-all', title: '全选', key: 'A' },
+  { id: 'save', title: '保存', key: 'S' },
+  { id: 'find', title: '查找', key: 'F' },
+  { id: 'open-folder', title: '打开文件夹' },
 ]
 
 export type ColumnCount = 3 | 4 | 5
@@ -22,6 +21,17 @@ export const COLUMN_OPTIONS: readonly ColumnCount[] = [3, 4, 5]
 export const PREFERENCES_KEY = 'synra-plugin-hotkey.preferences'
 
 const shortcutIds = new Set(SHORTCUTS.map(shortcut => shortcut.id))
+
+/** Display the fixed chords declared by the receiver in actions.rs. */
+export function chordLabel(shortcut: Shortcut, platform?: string): string {
+  if (shortcut.key)
+    return `${platform === 'macos' ? 'Cmd' : 'Ctrl'} ${shortcut.key}`
+  if (platform === 'macos')
+    return 'Cmd Shift G'
+  if (platform === 'linux')
+    return 'Super E'
+  return 'Win E'
+}
 
 export function defaultOrder(): string[] {
   return SHORTCUTS.map(shortcut => shortcut.id)

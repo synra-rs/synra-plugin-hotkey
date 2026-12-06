@@ -1,28 +1,25 @@
 <script setup lang="ts">
 import type { HotkeyHost } from './host'
-import type { ColumnCount, Shortcut } from './shortcuts'
-import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
+import type { ColumnCount } from './shortcuts'
+import { UiButton, UiDevicePicker, UiFeedback, UiPage, UiSection } from '@synra/theme/vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { windowHost } from './host'
-import { failureMessage, waitForRemoteResponse } from './remote'
-import { COLUMN_OPTIONS, loadPreferences, moveItem, savePreferences, SHORTCUTS } from './shortcuts'
+import ShortcutIcon from './ShortcutIcon.vue'
+import ShortcutOrder from './ShortcutOrder.vue'
+import { chordLabel, COLUMN_OPTIONS, loadPreferences, moveItem, savePreferences, SHORTCUTS } from './shortcuts'
 import { useTargets } from './targets'
+import { useShortcutBoard } from './use-shortcut-board'
 
 const props = defineProps<{ host?: HotkeyHost }>()
 const host = props.host ?? windowHost()
 const isDesktop = host?.env.hostKind() === 'desktop'
-const targets = useTargets(host)
-const { devices, selectedId, selected, pending: targetsPending, error: targetsError, refresh } = targets
+const receiverAllowed = host?.env.can('platform:simulate-keys')
+const { devices, selectedId, selected, pending: targetsPending, error: targetsError, refresh } = useTargets(host)
+const { pending, pressed, feedback, clearFeedback, send } = useShortcutBoard(host, () => selected.value)
 const preferences = loadPreferences()
 const columns = ref<ColumnCount>(preferences.columns)
 const order = ref(preferences.order)
 const editing = ref(false)
-const pressedId = ref('')
-const pendingIds = ref(new Set<string>())
-const toast = ref('')
-const drag = ref<{ id: string, pointerId: number, moved: boolean }>()
-const suppressClick = ref(false)
-let toastTimer: ReturnType<typeof setTimeout> | undefined
-let pressedTimer: ReturnType<typeof setTimeout> | undefined
 
 const shortcutById = new Map(SHORTCUTS.map(shortcut => [shortcut.id, shortcut]))
 const orderedShortcuts = computed(() => order.value.flatMap((id) => {
@@ -30,249 +27,112 @@ const orderedShortcuts = computed(() => order.value.flatMap((id) => {
   return shortcut ? [shortcut] : []
 }))
 const targetOnline = computed(() => Boolean(selected.value?.online))
-const hasOnlineComputer = computed(() => devices.value.some(device => device.online))
 const gridStyle = computed(() => ({ '--columns': String(columns.value) }))
-
-function showToast(message: string) {
-  toast.value = message
-  clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => {
-    toast.value = ''
-  }, 2200)
-}
-
-function setPending(id: string, active: boolean) {
-  const next = new Set(pendingIds.value)
-  if (active)
-    next.add(id)
-  else
-    next.delete(id)
-  pendingIds.value = next
-}
-
-async function sendShortcut(shortcut: Shortcut) {
-  if (editing.value || pendingIds.value.has(shortcut.id))
-    return
-  if (!host) {
-    showToast('请从 Synra 打开此插件')
-    return
+const targetErrorMessage = computed(() => {
+  switch (targetsError.value) {
+    case '': return ''
+    case 'bridge_unavailable': return '请在 Synra 中打开此插件。'
+    case 'timeout': return '读取电脑列表超时，请刷新重试。'
+    case 'capability_denied': return '请在 Synra 的插件权限中允许读取设备列表，再返回这里刷新。'
+    default: return '无法读取电脑列表，请刷新重试。'
   }
-  pressedId.value = shortcut.id
-  clearTimeout(pressedTimer)
-  pressedTimer = setTimeout(() => {
-    pressedId.value = ''
-  }, 180)
-  if (!selected.value?.online) {
-    showToast('请先选择一台在线电脑')
-    return
-  }
-  const requestId = host.requestId()
-  setPending(shortcut.id, true)
-  try {
-    const queued = await host.self.invoke('hotkey.execute', {
-      target: selected.value.deviceId,
-      requestId,
-      shortcutId: shortcut.id,
-      platform: selected.value.platform,
-    })
-    if (typeof queued !== 'object' || queued === null || !('requestId' in queued) || queued.requestId !== requestId)
-      throw new Error('invalid_queue_response')
-    const response = await waitForRemoteResponse(host, requestId)
-    if (!response) {
-      showToast('电脑端响应超时')
-    }
-    else if (response.status === 'ok') {
-      showToast(`已发送：${shortcut.title}`)
-    }
-    else {
-      showToast(failureMessage({ code: response.code ?? 'internal', message: response.message }))
-    }
-  }
-  catch (reason: unknown) {
-    showToast(failureMessage(reason))
-  }
-  finally {
-    setPending(shortcut.id, false)
-  }
-}
+})
+const targetHint = computed(() => {
+  if (targetsPending.value)
+    return ''
+  if (!devices.value.length)
+    return '请先在 Synra 的设备页配对电脑。'
+  if (!devices.value.some(device => device.online))
+    return '已配对的电脑都离线。请在电脑上打开 Synra，确认设备在同一网络，再刷新。'
+  if (!selected.value)
+    return '选择一台在线电脑后即可发送快捷键。'
+  if (!targetOnline.value)
+    return '当前电脑已离线，请选择在线设备。'
+  return ''
+})
 
-function handleShortcutClick(shortcut: Shortcut) {
-  if (suppressClick.value) {
-    suppressClick.value = false
-    return
-  }
-  void sendShortcut(shortcut)
-}
-
-function beginDrag(event: PointerEvent, index: number) {
-  if (!editing.value)
-    return
-  const shortcut = orderedShortcuts.value[index]
-  if (!shortcut)
-    return
-  event.preventDefault()
-  const current = event.currentTarget as HTMLElement | null
-  current?.setPointerCapture?.(event.pointerId)
-  drag.value = { id: shortcut.id, pointerId: event.pointerId, moved: false }
-}
-
-function moveDrag(event: PointerEvent) {
-  const state = drag.value
-  if (!state || state.pointerId !== event.pointerId)
-    return
-  event.preventDefault()
-  const target = (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-shortcut-id]')
-  const targetId = target?.dataset.shortcutId
-  if (!targetId || targetId === state.id)
-    return
-  const from = order.value.indexOf(state.id)
-  const to = order.value.indexOf(targetId)
-  if (from < 0 || to < 0 || from === to)
-    return
-  order.value = moveItem(order.value, from, to)
-  state.moved = true
-}
-
-function endDrag(event: PointerEvent) {
-  const state = drag.value
-  if (!state || state.pointerId !== event.pointerId)
-    return
-  const current = event.currentTarget as HTMLElement | null
-  if (current?.hasPointerCapture?.(event.pointerId))
-    current.releasePointerCapture(event.pointerId)
-  if (state.moved) {
-    suppressClick.value = true
-    setTimeout(() => {
-      suppressClick.value = false
-    }, 220)
-  }
-  drag.value = undefined
-}
-
-function finishEditing() {
-  editing.value = false
-  drag.value = undefined
+function move(id: string, to: number) {
+  order.value = moveItem(order.value, order.value.indexOf(id), to)
 }
 
 watch([columns, order], () => savePreferences({ columns: columns.value, order: order.value }))
-
+watch(selectedId, clearFeedback)
 onMounted(() => {
-  document.documentElement.dataset.theme = host?.env.darkMode() ? 'dark' : 'light'
+  if (host)
+    document.documentElement.dataset.theme = host.env.darkMode() ? 'dark' : 'light'
   if (!isDesktop)
     void refresh()
-})
-
-onScopeDispose(() => {
-  clearTimeout(toastTimer)
-  clearTimeout(pressedTimer)
 })
 </script>
 
 <template>
-  <main :class="{ receiver: isDesktop, editing }">
-    <header class="heading">
-      <div>
-        <p class="eyebrow">
-          SYNRA HOTKEY
-        </p>
-        <h1>热键</h1>
-      </div>
-      <button v-if="!isDesktop" type="button" class="edit-button" @click="editing ? finishEditing() : editing = true">
-        {{ editing ? '完成' : '编辑' }}
-      </button>
-    </header>
+  <UiPage title="热键" class="hotkey-page">
+    <template v-if="!isDesktop" #actions>
+      <UiButton class="edit-button" :variant="editing ? 'primary' : 'default'" @click="editing = !editing">
+        {{ editing ? '完成' : '编辑布局' }}
+      </UiButton>
+    </template>
 
-    <section v-if="isDesktop" class="receiver-panel" aria-labelledby="receiver-title">
-      <span class="receiver-icon i-carbon-keyboard" aria-hidden="true" />
-      <h2 id="receiver-title">
-        电脑端已就绪
-      </h2>
-      <p>请在手机端打开热键，选择这台电脑后点击快捷键。</p>
-      <p class="muted">
-        执行快捷键需要在电脑端允许“模拟按键”权限。
+    <UiSection v-if="isDesktop" :title="receiverAllowed ? '电脑端已就绪' : '允许模拟按键以接收热键'">
+      <p class="receiver-copy">
+        在手机上打开热键，选择这台电脑，再点击要执行的快捷键。
       </p>
-    </section>
+      <UiFeedback v-if="!receiverAllowed" tone="warning">
+        在 Synra 的插件权限中允许“模拟按键”。
+      </UiFeedback>
+    </UiSection>
+
+    <template v-else-if="editing">
+      <UiSection title="热键布局">
+        <fieldset class="column-picker">
+          <legend>每行列数</legend>
+          <label v-for="option in COLUMN_OPTIONS" :key="option">
+            <input v-model="columns" type="radio" name="shortcut-columns" :value="option">
+            <span>{{ option }} 列</span>
+          </label>
+        </fieldset>
+        <ShortcutOrder :shortcuts="orderedShortcuts" @move="move" />
+      </UiSection>
+    </template>
 
     <template v-else>
-      <section class="control-panel" aria-label="热键设置">
-        <div class="target-row">
-          <label for="target-computer">电脑</label>
-          <select id="target-computer" v-model="selectedId" :disabled="!host || targetsPending">
-            <option value="">
-              {{ targetsPending ? '正在读取…' : '选择电脑' }}
-            </option>
-            <option v-for="device in devices" :key="device.deviceId" :value="device.deviceId" :disabled="!device.online">
-              {{ device.displayName }}{{ device.online ? '' : ' · 离线' }}
-            </option>
-          </select>
-          <button type="button" class="quiet compact" :disabled="!host || targetsPending" @click="refresh">
-            刷新
+      <UiSection class="hotkey-target">
+        <UiDevicePicker id="target-computer" v-model="selectedId" :devices="devices" :busy="targetsPending" :disabled="!host" @refresh="refresh" />
+        <UiFeedback v-if="targetErrorMessage" tone="error" announce="assertive">
+          {{ targetErrorMessage }}
+        </UiFeedback>
+        <UiFeedback v-else-if="targetHint" announce="polite">
+          {{ targetHint }}
+        </UiFeedback>
+      </UiSection>
+
+      <section aria-labelledby="shortcut-title" class="shortcut-board">
+        <h2 id="shortcut-title">
+          系统快捷键
+        </h2>
+        <div class="shortcut-feedback">
+          <UiFeedback v-if="feedback" :tone="feedback.tone" :announce="feedback.tone === 'error' ? 'assertive' : 'polite'">
+            {{ feedback.text }}
+          </UiFeedback>
+        </div>
+        <div class="shortcut-grid" :data-columns="columns" :style="gridStyle">
+          <button
+            v-for="shortcut in orderedShortcuts"
+            :key="shortcut.id"
+            :data-testid="`shortcut-${shortcut.id}`"
+            type="button"
+            class="shortcut-card"
+            :class="{ pressed: pressed === shortcut.id, pending: pending.has(shortcut.id) }"
+            :aria-busy="pending.has(shortcut.id)"
+            :aria-disabled="!targetOnline || pending.has(shortcut.id)"
+            @click="send(shortcut)"
+          >
+            <ShortcutIcon :shortcut="shortcut.id" />
+            <span class="shortcut-title">{{ shortcut.title }}</span>
+            <kbd class="shortcut-chord">{{ chordLabel(shortcut, selected?.platform) }}</kbd>
           </button>
         </div>
-        <div class="toolbar">
-          <div class="column-picker" role="group" aria-label="每行列数">
-            <span>每行</span>
-            <button v-for="option in COLUMN_OPTIONS" :key="option" type="button" :class="{ selected: columns === option }" :aria-pressed="columns === option" @click="columns = option">
-              {{ option }}
-            </button>
-            <span>列</span>
-          </div>
-          <span v-if="editing" class="edit-hint" role="status">拖拽方块调整顺序</span>
-        </div>
-        <p v-if="targetsError === 'bridge_unavailable'" class="notice" role="alert">
-          请从 Synra 打开此插件。
-        </p>
-        <p v-else-if="targetsError === 'timeout'" class="notice" role="alert">
-          读取电脑列表超时，请刷新重试。
-        </p>
-        <p v-else-if="targetsError === 'capability_denied'" class="notice" role="alert">
-          请在 Synra 的插件权限中允许读取设备列表，再返回这里刷新。
-        </p>
-        <p v-else-if="targetsError" class="notice" role="alert">
-          无法读取电脑列表，请刷新重试。
-        </p>
-        <p v-else-if="!targetsPending && !devices.length" class="muted" role="status">
-          请先回到 Synra 设备页配对电脑，再返回这里刷新。
-        </p>
-        <p v-else-if="!targetsPending && !hasOnlineComputer" class="muted" role="status">
-          已配对的电脑都离线。请在电脑上打开 Synra，确认设备在同一网络，再刷新。
-        </p>
-        <p v-else-if="!selected" class="muted" role="status">
-          选择一台在线电脑后即可发送快捷键。
-        </p>
-        <p v-else-if="!targetOnline" class="notice" role="status">
-          当前电脑已离线，请选择在线设备。
-        </p>
       </section>
-
-      <section class="shortcut-grid" :data-columns="columns" :style="gridStyle" aria-label="系统快捷键">
-        <button
-          v-for="(shortcut, index) in orderedShortcuts"
-          :key="shortcut.id"
-          :data-shortcut-id="shortcut.id"
-          :data-testid="`shortcut-${shortcut.id}`"
-          type="button"
-          class="shortcut-card"
-          :class="{ pressed: pressedId === shortcut.id, pending: pendingIds.has(shortcut.id), dragging: drag?.id === shortcut.id }"
-          :aria-label="`${shortcut.title}，${shortcut.chord}`"
-          :aria-busy="pendingIds.has(shortcut.id)"
-          :disabled="pendingIds.has(shortcut.id)"
-          @click="handleShortcutClick(shortcut)"
-          @pointerdown="beginDrag($event, index)"
-          @pointermove="moveDrag"
-          @pointerup="endDrag"
-          @pointercancel="endDrag"
-          @lostpointercapture="endDrag"
-        >
-          <span class="shortcut-icon" :class="shortcut.icon" aria-hidden="true" />
-          <span class="shortcut-title">{{ shortcut.title }}</span>
-          <span class="shortcut-chord">{{ shortcut.chord }}</span>
-        </button>
-      </section>
-
-      <p v-if="toast" class="toast" role="status">
-        {{ toast }}
-      </p>
     </template>
-  </main>
+  </UiPage>
 </template>

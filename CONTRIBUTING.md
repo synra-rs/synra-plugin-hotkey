@@ -6,6 +6,15 @@ Rust is pinned in `rust-toolchain.toml`. The SDK Git revision in `Cargo.toml` an
 revision in `.github/workflows/checks.yml` must agree, with a committed `Cargo.lock`.
 Install the CLI directly from that Git revision; no sibling checkout is required.
 
+The UI uses `@synra/theme` from a separate `../synra-js` checkout. Use the revision listed
+in `.github/workflows/checks.yml` and build the theme before installing this plugin's
+JavaScript dependencies:
+
+```sh
+pnpm --dir ../synra-js install --frozen-lockfile
+pnpm --dir ../synra-js --filter @synra/theme build
+```
+
 ```sh
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
@@ -43,9 +52,9 @@ without releasing or publishing packages.
 
 ## UI verification
 
-The Vue tests cover shortcut labels and UnoCSS icon classes, fixed action IDs and target platform,
-target decoding, column switching and order normalization. The UI keeps fixed shortcut definitions
-and persists only column count and order. The drag interaction should be exercised on a touch device
-in addition to the automated pointer tests.
+The Vue tests cover shortcut labels and Carbon icons, fixed action IDs and target platform,
+target decoding, column switching and moving shortcuts with keyboard-accessible buttons. The UI
+keeps fixed shortcut definitions and persists only column count and order. Exercise the drag
+handles on a touch device as part of acceptance.
 
 See the [Hotkey design documents](./ai-docs/design-docs) and the [official plugin contract](https://github.com/synra-rs/design-docs/blob/main/29-official-plugins.md).

@@ -52,7 +52,7 @@ describe('hotkey panel', () => {
     const wrapper = mount(App, { props: { host: hostWith(calls) } })
     await flushPromises()
     expect(wrapper.text()).toContain('复制')
-    expect(wrapper.get('[data-testid="shortcut-copy"] .shortcut-icon').classes()).toContain('i-carbon-copy')
+    expect(wrapper.get('[data-testid="shortcut-copy"] svg').attributes('aria-hidden')).toBe('true')
     await wrapper.get('#target-computer').setValue(computer.deviceId)
     await wrapper.get('[data-testid="shortcut-copy"]').trigger('click')
     await flushPromises()
@@ -62,19 +62,24 @@ describe('hotkey panel', () => {
 
   it('switches between three and five columns without changing the shortcut list', async () => {
     const wrapper = mount(App, { props: { host: hostWith([]) } })
-    await wrapper.get('.column-picker button:nth-of-type(3)').trigger('click')
+    await wrapper.get('.edit-button').trigger('click')
+    await wrapper.get('.column-picker input[value="5"]').setValue()
+    await wrapper.get('.edit-button').trigger('click')
     expect(wrapper.get('.shortcut-grid').attributes('data-columns')).toBe('5')
     expect(wrapper.text()).toContain('打开文件夹')
   })
 
-  it('does not dispatch a shortcut while editing', async () => {
+  it('reorders shortcuts with buttons without dispatching them', async () => {
     const calls: Array<{ action: string, args: unknown }> = []
     const wrapper = mount(App, { props: { host: hostWith(calls) } })
     await flushPromises()
     await wrapper.get('#target-computer').setValue(computer.deviceId)
     await wrapper.get('.edit-button').trigger('click')
-    await wrapper.get('[data-testid="shortcut-copy"]').trigger('click')
+    await wrapper.get('[aria-label="下移复制"]').trigger('click')
+    expect(wrapper.find('[data-testid="shortcut-copy"]').exists()).toBe(false)
+    await wrapper.get('.edit-button').trigger('click')
     await flushPromises()
     expect(calls).toEqual([])
+    expect(wrapper.findAll('.shortcut-card')[1]?.attributes('data-testid')).toBe('shortcut-copy')
   })
 })
