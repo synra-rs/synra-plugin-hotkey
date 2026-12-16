@@ -3,6 +3,7 @@ import type { Shortcut } from './shortcuts'
 import { onScopeDispose, ref } from 'vue'
 import { messageFor } from './host'
 import { failureMessage, useRemote } from './remote'
+import { useTiming } from './timing'
 
 interface Target {
   deviceId: string
@@ -12,6 +13,7 @@ interface Target {
 
 export function useShortcutBoard(host: HotkeyHost | undefined, target: () => Target | undefined) {
   const execute = useRemote(host)
+  const timing = useTiming()
   const pending = ref(new Set<string>())
   const pressed = ref('')
   const feedback = ref<{ tone: 'success' | 'error', text: string }>()
@@ -24,13 +26,15 @@ export function useShortcutBoard(host: HotkeyHost | undefined, target: () => Tar
       return
 
     const ticket = ++latest
-    const finish = (tone: 'success' | 'error', text: string) => {
-      if (ticket === latest)
-        feedback.value = { tone, text }
-    }
     pending.value.add(shortcut.id)
     feedback.value = undefined
     pressed.value = shortcut.id
+    const record = timing.begin()
+    const finish = (outcome: 'success' | 'error' | 'timeout', text: string) => {
+      if (ticket === latest)
+        feedback.value = { tone: outcome === 'timeout' ? 'error' : outcome, text }
+      record?.(outcome, ticket === latest)
+    }
     clearTimeout(pressedTimer)
     pressedTimer = setTimeout(() => {
       pressed.value = ''
@@ -43,7 +47,7 @@ export function useShortcutBoard(host: HotkeyHost | undefined, target: () => Tar
         platform: computer.platform,
       })
       if (!response)
-        finish('error', messageFor('timeout'))
+        finish('timeout', messageFor('timeout'))
       else if (response.status === 'ok')
         finish('success', `电脑已执行「${shortcut.title}」。`)
       else
@@ -58,6 +62,7 @@ export function useShortcutBoard(host: HotkeyHost | undefined, target: () => Tar
   }
 
   function clearFeedback() {
+    timing.stop()
     latest++
     feedback.value = undefined
   }
@@ -66,5 +71,5 @@ export function useShortcutBoard(host: HotkeyHost | undefined, target: () => Tar
     clearTimeout(pressedTimer)
     clearFeedback()
   })
-  return { pending, pressed, feedback, clearFeedback, send }
+  return { pending, pressed, feedback, clearFeedback, send, timing }
 }

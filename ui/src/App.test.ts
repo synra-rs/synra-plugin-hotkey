@@ -57,6 +57,22 @@ function hostWith(calls: Array<{ action: string, args: unknown }>): HotkeyHost {
 describe('hotkey panel', () => {
   beforeEach(() => localStorage.clear())
 
+  it('measures hotkey feedback only when requested', async () => {
+    const calls: Array<{ action: string, args: unknown }> = []
+    const wrapper = mount(App, { props: { host: hostWith(calls) } })
+    await flushPromises()
+    await wrapper.get('select').setValue(computer.deviceId)
+    const button = wrapper.get('details button')
+    await button.trigger('click')
+    await wrapper.get('[data-testid="shortcut-copy"]').trigger('click')
+    await flushPromises()
+    await button.trigger('click')
+    expect(wrapper.get('details').text()).toContain('成功回执 · 1 次')
+    expect(wrapper.get('details').text()).toContain('成功提示 · 1 次')
+    expect(calls.map(call => call.action)).toEqual(['hotkey.execute', 'hotkey.take-response'])
+    wrapper.unmount()
+  })
+
   it('keeps the old request bound to its original computer when the target changes', async () => {
     const calls: Array<{ action: string, args: unknown }> = []
     const host = hostWith(calls)

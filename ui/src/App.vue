@@ -15,7 +15,8 @@ const host = props.host ?? windowHost()
 const isDesktop = host?.env.hostKind() === 'desktop'
 const receiverAllowed = host?.env.can('platform:simulate-keys')
 const { devices, selectedId, selected, pending: targetsPending, error: targetsError, refresh } = useTargets(host)
-const { pending, pressed, feedback, clearFeedback, send } = useShortcutBoard(host, () => selected.value)
+const { pending, pressed, feedback, clearFeedback, send, timing } = useShortcutBoard(host, () => selected.value)
+const { recording, report } = timing
 const preferences = loadPreferences()
 const columns = ref<ColumnCount>(preferences.columns)
 const order = ref(preferences.order)
@@ -133,6 +134,16 @@ onMounted(() => {
           </button>
         </div>
       </section>
+      <details v-if="targetOnline || report.length || recording">
+        <summary>回执诊断{{ recording ? ' · 测量中' : '' }}</summary>
+        <p>从点击开始计时，单位为毫秒。提示以页面更新为准。仅统计前 100 次操作，切换电脑时自动结束。</p>
+        <UiButton v-if="targetOnline || recording" variant="default" @click="recording ? timing.stop() : timing.start()">
+          {{ recording ? '结束并查看结果' : '开始测量' }}
+        </UiButton>
+        <p v-for="row in report" :key="row">
+          {{ row }}
+        </p>
+      </details>
     </template>
   </UiPage>
 </template>
