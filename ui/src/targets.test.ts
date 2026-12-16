@@ -1,7 +1,7 @@
 import type { HotkeyHost } from './host'
 import { describe, expect, it, vi } from 'vitest'
 import { effectScope } from 'vue'
-import { decodeTargets, TARGET_TIMEOUT_MS, useTargets } from './targets'
+import { decodeTargets, useTargets } from './targets'
 
 const computer = {
   deviceId: '11111111-1111-4111-8111-111111111111',
@@ -44,10 +44,10 @@ it('allows a fresh read after a request times out and ignores a late response', 
     resolveLate = resolve
   })
   const list = vi.fn().mockReturnValueOnce(late).mockResolvedValueOnce([computer])
-  const targets = scope.run(() => useTargets({ device: { list } } as unknown as HotkeyHost))!
+  const targets = scope.run(() => useTargets({ device: { list, onChange: () => () => {} } } as unknown as HotkeyHost))!
   try {
     const first = targets.refresh()
-    await vi.advanceTimersByTimeAsync(TARGET_TIMEOUT_MS)
+    await vi.advanceTimersByTimeAsync(8000)
     await first
     expect(targets.error.value).toBe('timeout')
     expect(targets.pending.value).toBe(false)

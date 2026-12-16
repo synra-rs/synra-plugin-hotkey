@@ -57,6 +57,50 @@ function hostWith(calls: Array<{ action: string, args: unknown }>): HotkeyHost {
 describe('hotkey panel', () => {
   beforeEach(() => localStorage.clear())
 
+  it('keeps the old request bound to its original computer when the target changes', async () => {
+    const calls: Array<{ action: string, args: unknown }> = []
+    const host = hostWith(calls)
+    const other = { ...computer, deviceId: '22222222-2222-4222-8222-222222222222', displayName: '另一台电脑' }
+    type Snapshot = Awaited<ReturnType<typeof host.device.list>>
+    host.device.list = async () => [computer, other] as unknown as Snapshot
+    let change!: (devices: Snapshot) => void
+    host.device.onChange = (handler) => {
+      change = handler
+      return () => {}
+    }
+    let finish!: () => void
+    const original = host.self.invoke
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    host.self.invoke = async <Args, Result>(action: string, args?: Args) => {
+      if (action === 'hotkey.take-response')
+        await gate
+      return original<Args, Result>(action, args)
+    }
+    const wrapper = mount(App, { props: { host } })
+    await flushPromises()
+    await wrapper.get('select').setValue(computer.deviceId)
+    await wrapper.get('[data-testid="shortcut-copy"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('select').setValue(other.deviceId)
+    finish()
+    await flushPromises()
+    expect(calls[0].args).toMatchObject({ target: computer.deviceId })
+    expect(wrapper.text()).not.toContain('电脑已执行')
+    change([{ ...other, online: false }, computer] as unknown as Snapshot)
+    await flushPromises()
+    const copy = wrapper.get('[data-testid="shortcut-copy"]')
+    expect(copy.attributes('aria-disabled')).toBe('true')
+    await copy.trigger('click')
+    await flushPromises()
+    expect(calls).toHaveLength(2)
+    change([computer] as unknown as Snapshot)
+    await flushPromises()
+    expect(wrapper.get('select').element.value).toBe('')
+    wrapper.unmount()
+  })
+
   it('opens with Chinese shortcut labels and dispatches a fixed shortcut id', async () => {
     const calls: Array<{ action: string, args: unknown }> = []
     const wrapper = mount(App, { props: { host: hostWith(calls) } })
