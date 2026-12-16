@@ -88,6 +88,25 @@ describe('remote execution receipts', () => {
     panel.scope.stop()
   })
 
+  it('reconnects a silent stream after the last concurrent request finishes', async () => {
+    const panel = setup()
+    const first = panel.execute(action)
+    await vi.advanceTimersByTimeAsync(1000)
+    const second = panel.execute({ ...action, shortcutId: 'paste' })
+    await vi.advanceTimersByTimeAsync(4000)
+    await expect(first).resolves.toBeUndefined()
+    expect(panel.unsubscribe).not.toHaveBeenCalled()
+    const id = panel.sent[1]
+    panel.results.set(id, { requestId: id, status: 'ok' })
+    panel.signal(id)
+    await expect(second).resolves.toMatchObject({ status: 'ok' })
+    expect(panel.unsubscribe).toHaveBeenCalledOnce()
+    const next = panel.execute(action)
+    expect(panel.subscribe).toHaveBeenCalledTimes(2)
+    panel.scope.stop()
+    await expect(next).resolves.toBeUndefined()
+  })
+
   it('never treats a mismatched receipt or queue acknowledgement as success', async () => {
     const panel = setup()
     const response = panel.execute(action)

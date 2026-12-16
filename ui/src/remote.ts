@@ -36,6 +36,7 @@ interface Execution {
 export function useRemote(host: HotkeyHost | undefined) {
   const pending = new Map<string, { read: () => void, cancel: () => void }>()
   let unsubscribe: (() => void) | undefined
+  let missedNotice = false
 
   function notify(payload: unknown) {
     if (!payload || typeof payload !== 'object' || !('requestId' in payload) || typeof payload.requestId !== 'string')
@@ -43,8 +44,14 @@ export function useRemote(host: HotkeyHost | undefined) {
     pending.get(payload.requestId)?.read()
   }
 
-  onScopeDispose(() => {
+  function disconnect() {
     unsubscribe?.()
+    unsubscribe = undefined
+    missedNotice = false
+  }
+
+  onScopeDispose(() => {
+    disconnect()
     for (const entry of pending.values())
       entry.cancel()
     pending.clear()
@@ -95,8 +102,11 @@ export function useRemote(host: HotkeyHost | undefined) {
           void read()
       }, reject)
     })
-    // A subscription may still be attaching or have missed its notification.
-    const recovery = setTimeout(() => pending.get(requestId)?.read(), TIMEOUT_MS - 500)
+    // A failed stream can stop silently. Keep it for concurrent requests, then reconnect on demand.
+    const recovery = setTimeout(() => {
+      missedNotice = true
+      pending.get(requestId)?.read()
+    }, TIMEOUT_MS - 500)
     const deadline = setTimeout(() => pending.get(requestId)?.cancel(), TIMEOUT_MS)
     try {
       return await response
@@ -105,6 +115,8 @@ export function useRemote(host: HotkeyHost | undefined) {
       clearTimeout(recovery)
       clearTimeout(deadline)
       pending.delete(requestId)
+      if (missedNotice && pending.size === 0)
+        disconnect()
     }
   }
 }
