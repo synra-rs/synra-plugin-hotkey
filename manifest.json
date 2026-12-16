@@ -41,7 +41,11 @@
     },
     {
       "cap": "action:declare:*",
-      "reason": "注册热键面板调用和电脑端响应轮询动作。"
+      "reason": "注册热键面板发送请求和读取执行结果的动作。"
+    },
+    {
+      "cap": "event:emit:_plugin.@synra-plugin/hotkey.ready",
+      "reason": "收到目标电脑的回执后，通知本机热键面板读取结果。"
     },
     {
       "cap": "event:subscribe:_plugin.@synra-plugin/hotkey.*",
@@ -54,7 +58,7 @@
       "description": "向明确选择的电脑发送一个内置系统快捷键。"
     },
     {
-      "name": "hotkey.response-poll",
+      "name": "hotkey.take-response",
       "description": "读取电脑端执行固定快捷键后的结果。"
     }
   ],
@@ -68,6 +72,17 @@
           "requestId": { "type": "string", "maxLength": 128 },
           "shortcutId": { "type": "string", "maxLength": 64 },
           "platform": { "type": "string", "maxLength": 16 }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "_plugin.@synra-plugin/hotkey.ready",
+      "payload": {
+        "type": "object",
+        "required": ["requestId"],
+        "properties": {
+          "requestId": { "type": "string", "maxLength": 128 }
         },
         "additionalProperties": false
       }
@@ -88,6 +103,7 @@
     }
   ],
   "handles": [
-    { "event": "_plugin.@synra-plugin/hotkey.*" }
+    { "event": "_plugin.@synra-plugin/hotkey.execute" },
+    { "event": "_plugin.@synra-plugin/hotkey.response" }
   ]
 }

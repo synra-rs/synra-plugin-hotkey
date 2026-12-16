@@ -2,7 +2,7 @@ import type { HotkeyHost } from './host'
 import type { Shortcut } from './shortcuts'
 import { onScopeDispose, ref } from 'vue'
 import { messageFor } from './host'
-import { failureMessage, waitForRemoteResponse } from './remote'
+import { failureMessage, useRemote } from './remote'
 
 interface Target {
   deviceId: string
@@ -11,6 +11,7 @@ interface Target {
 }
 
 export function useShortcutBoard(host: HotkeyHost | undefined, target: () => Target | undefined) {
+  const execute = useRemote(host)
   const pending = ref(new Set<string>())
   const pressed = ref('')
   const feedback = ref<{ tone: 'success' | 'error', text: string }>()
@@ -36,16 +37,11 @@ export function useShortcutBoard(host: HotkeyHost | undefined, target: () => Tar
     }, 180)
 
     try {
-      const requestId = host.requestId()
-      const queued = await host.self.invoke('hotkey.execute', {
+      const response = await execute({
         target: computer.deviceId,
-        requestId,
         shortcutId: shortcut.id,
         platform: computer.platform,
       })
-      if (typeof queued !== 'object' || queued === null || !('requestId' in queued) || queued.requestId !== requestId)
-        throw new Error('invalid_queue_response')
-      const response = await waitForRemoteResponse(host, requestId)
       if (!response)
         finish('error', messageFor('timeout'))
       else if (response.status === 'ok')

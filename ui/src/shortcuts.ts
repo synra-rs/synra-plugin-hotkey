@@ -24,6 +24,8 @@ const shortcutIds = new Set(SHORTCUTS.map(shortcut => shortcut.id))
 
 /** Display the fixed chords declared by the receiver in actions.rs. */
 export function chordLabel(shortcut: Shortcut, platform?: string): string {
+  if (shortcut.id === 'redo' && platform === 'macos')
+    return 'Cmd Shift Z'
   if (shortcut.key)
     return `${platform === 'macos' ? 'Cmd' : 'Ctrl'} ${shortcut.key}`
   if (platform === 'macos')

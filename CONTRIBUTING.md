@@ -40,8 +40,10 @@ without releasing or publishing packages.
   built-in shortcut ID. The action never accepts an arbitrary key chord.
 - The plugin sends the shortcut ID over `_plugin.@synra-plugin/hotkey.execute` and the computer
   maps that ID to its fixed platform chord before calling `platform:simulate-keys`.
-- The computer replies over `_plugin.@synra-plugin/hotkey.response`; the phone polls the bounded
-  response store through `hotkey.response-poll`.
+- The phone accepts a reply only for a pending request and the selected device. It stores the first
+  result before emitting `_plugin.@synra-plugin/hotkey.ready` locally. This notification carries only
+  a request ID. The page consumes the result through `hotkey.take-response` and makes one recovery
+  read if a notification is missed. A timeout never repeats the shortcut.
 - Every request is bounded by a validated device ID, request ID and shortcut ID. Unknown IDs are
   rejected before any host call.
 - The plugin grant and the desktop host's separate `simulate_keys` policy are both required. A

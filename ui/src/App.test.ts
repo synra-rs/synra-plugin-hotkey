@@ -11,6 +11,7 @@ const computer = {
 } as const
 
 function hostWith(calls: Array<{ action: string, args: unknown }>): HotkeyHost {
+  let notify: ((payload: unknown) => void) | undefined
   return {
     env: {
       hostKind: () => 'mobile',
@@ -34,13 +35,22 @@ function hostWith(calls: Array<{ action: string, args: unknown }>): HotkeyHost {
     self: {
       async invoke(action: string, args?: unknown) {
         calls.push({ action, args })
-        if (action === 'hotkey.execute')
+        if (action === 'hotkey.execute') {
+          notify?.(args)
           return { status: 'queued', requestId: (args as { requestId: string }).requestId }
+        }
         return { status: 'ok', requestId: (args as { requestId: string }).requestId }
       },
       async actions() { return [] },
     },
-    requestId: () => 'request-1',
+    event: {
+      subscribe(_: string, handler: (payload: unknown) => void) {
+        notify = handler
+        return () => {
+          notify = undefined
+        }
+      },
+    },
   } as unknown as HotkeyHost
 }
 
@@ -56,8 +66,10 @@ describe('hotkey panel', () => {
     await wrapper.get('#target-computer').setValue(computer.deviceId)
     await wrapper.get('[data-testid="shortcut-copy"]').trigger('click')
     await flushPromises()
-    expect(calls.map(call => call.action)).toEqual(['hotkey.execute', 'hotkey.response-poll'])
+    expect(calls.map(call => call.action)).toEqual(['hotkey.execute', 'hotkey.take-response'])
+    expect(wrapper.text()).toContain('电脑已执行「复制」')
     expect(calls[0]?.args).toMatchObject({ target: computer.deviceId, shortcutId: 'copy', platform: 'windows' })
+    wrapper.unmount()
   })
 
   it('switches between three and five columns without changing the shortcut list', async () => {

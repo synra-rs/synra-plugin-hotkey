@@ -1,9 +1,10 @@
 import type { HotkeyHost } from './host'
+import { onScopeDispose } from 'vue'
 import { errorCode, messageFor } from './host'
 
 export interface RemoteResponse {
   requestId: string
-  status: 'pending' | 'ok' | 'error'
+  status: 'ok' | 'error'
   code?: string
   message?: string
 }
@@ -12,30 +13,100 @@ export function decodeRemoteResponse(value: unknown): RemoteResponse | undefined
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     return undefined
   const row = value as Record<string, unknown>
-  if (typeof row.requestId !== 'string' || !['pending', 'ok', 'error'].includes(String(row.status)))
+  if (typeof row.requestId !== 'string' || (row.status !== 'ok' && row.status !== 'error'))
     return undefined
   return {
     requestId: row.requestId,
-    status: row.status as RemoteResponse['status'],
+    status: row.status,
     code: typeof row.code === 'string' ? row.code : undefined,
     message: typeof row.message === 'string' ? row.message : undefined,
   }
 }
 
-export async function waitForRemoteResponse(host: HotkeyHost, requestId: string, timeoutMs = 5000): Promise<RemoteResponse | undefined> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    try {
-      const answer = decodeRemoteResponse(await host.self.invoke('hotkey.response-poll', { requestId }))
-      if (answer && answer.status !== 'pending')
-        return answer
-    }
-    catch {
-      return undefined
-    }
-    await new Promise(resolve => setTimeout(resolve, 120))
+const READY = '_plugin.@synra-plugin/hotkey.ready'
+const TIMEOUT_MS = 5000
+
+interface Execution {
+  target: string
+  platform: string
+  shortcutId: string
+}
+
+/** One page subscription, with separate deadlines for concurrent shortcuts. */
+export function useRemote(host: HotkeyHost | undefined) {
+  const pending = new Map<string, { read: () => void, cancel: () => void }>()
+  let unsubscribe: (() => void) | undefined
+
+  function notify(payload: unknown) {
+    if (!payload || typeof payload !== 'object' || !('requestId' in payload) || typeof payload.requestId !== 'string')
+      return
+    pending.get(payload.requestId)?.read()
   }
-  return undefined
+
+  onScopeDispose(() => {
+    unsubscribe?.()
+    for (const entry of pending.values())
+      entry.cancel()
+    pending.clear()
+  })
+
+  return async (args: Execution): Promise<RemoteResponse | undefined> => {
+    if (!host)
+      return undefined
+    unsubscribe ??= host.event.subscribe(READY, notify)
+    // A page counter can repeat after reopening while a previous response is still in flight.
+    const requestId = crypto.getRandomValues(new Uint32Array(4)).join('-')
+    const { self } = host
+    const response = new Promise<RemoteResponse | undefined>((resolve, reject) => {
+      let queued = false
+      let notified = false
+      let reading = false
+      const read = async () => {
+        notified = true
+        if (!queued || reading || !pending.has(requestId))
+          return
+        notified = false
+        reading = true
+        try {
+          const result = decodeRemoteResponse(await self.invoke('hotkey.take-response', { requestId }))
+          if (result?.requestId === requestId) {
+            resolve(result)
+            notified = false
+          }
+        }
+        catch {
+          // A failed result read never resends the shortcut.
+        }
+        finally {
+          reading = false
+          if (notified)
+            void read()
+        }
+      }
+      pending.set(requestId, { read: () => void read(), cancel: () => resolve(undefined) })
+      void self.invoke('hotkey.execute', { ...args, requestId }).then((answer) => {
+        if (!answer || typeof answer !== 'object' || !('requestId' in answer) || answer.requestId !== requestId
+          || !('status' in answer) || answer.status !== 'queued') {
+          reject(new Error('invalid_queue_response'))
+          return
+        }
+        queued = true
+        if (notified)
+          void read()
+      }, reject)
+    })
+    // A subscription may still be attaching or have missed its notification.
+    const recovery = setTimeout(() => pending.get(requestId)?.read(), TIMEOUT_MS - 500)
+    const deadline = setTimeout(() => pending.get(requestId)?.cancel(), TIMEOUT_MS)
+    try {
+      return await response
+    }
+    finally {
+      clearTimeout(recovery)
+      clearTimeout(deadline)
+      pending.delete(requestId)
+    }
+  }
 }
 
 export function failureMessage(reason: unknown): string {

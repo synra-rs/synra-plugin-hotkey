@@ -11,7 +11,7 @@ mod validation;
 use validation::{is_device_id, platform, refused, request_id, required_string, target};
 
 pub const EXECUTE: &str = "hotkey.execute";
-pub const RESPONSE_POLL: &str = "hotkey.response-poll";
+pub const TAKE_RESPONSE: &str = "hotkey.take-response";
 pub const EVENT_EXECUTE: &str = "_plugin.@synra-plugin/hotkey.execute";
 pub const EVENT_RESPONSE: &str = "_plugin.@synra-plugin/hotkey.response";
 
@@ -27,56 +27,29 @@ fn log_info(message: impl Into<String>) {
 /// Return the only platform-specific chord that can be emitted for a built-in shortcut id.
 pub fn chord_for(shortcut_id: &str, platform: &str) -> Option<&'static str> {
     Some(match platform {
-        // Windows SendKeys uses ^ for Ctrl. `{LWIN}` is the SendKeys spelling for the Windows modifier on hosts that
-        // expose it; the host may still refuse it when the underlying SendKeys implementation lacks Win-key support.
-        "windows" => match shortcut_id {
-            "copy" => "^c",
-            "cut" => "^x",
-            "paste" => "^v",
-            "undo" => "^z",
-            "redo" => "^y",
-            "select-all" => "^a",
-            "save" => "^s",
-            "find" => "^f",
-            "open-folder" => "{LWIN}e",
-            _ => return None,
-        },
-        "linux" => match shortcut_id {
-            "copy" => "ctrl+c",
-            "cut" => "ctrl+x",
-            "paste" => "ctrl+v",
-            "undo" => "ctrl+z",
-            "redo" => "ctrl+y",
-            "select-all" => "ctrl+a",
-            "save" => "ctrl+s",
-            "find" => "ctrl+f",
-            "open-folder" => "super+e",
+        // The host maps Meta to the native Windows, Super or Command modifier.
+        "windows" | "desktop" | "linux" => match shortcut_id {
+            "copy" => "Ctrl+C",
+            "cut" => "Ctrl+X",
+            "paste" => "Ctrl+V",
+            "undo" => "Ctrl+Z",
+            "redo" => "Ctrl+Y",
+            "select-all" => "Ctrl+A",
+            "save" => "Ctrl+S",
+            "find" => "Ctrl+F",
+            "open-folder" => "Meta+E",
             _ => return None,
         },
         "macos" => match shortcut_id {
-            "copy" => "cmd+c",
-            "cut" => "cmd+x",
-            "paste" => "cmd+v",
-            "undo" => "cmd+z",
-            "redo" => "cmd+y",
-            "select-all" => "cmd+a",
-            "save" => "cmd+s",
-            "find" => "cmd+f",
-            "open-folder" => "cmd+shift+g",
-            _ => return None,
-        },
-        // Discovery may only report the generic desktop kind. Synra's current desktop receiver is Windows, so use the
-        // Windows SendKeys spelling for this fallback rather than sending the literal `ctrl+c` text.
-        "desktop" => match shortcut_id {
-            "copy" => "^c",
-            "cut" => "^x",
-            "paste" => "^v",
-            "undo" => "^z",
-            "redo" => "^y",
-            "select-all" => "^a",
-            "save" => "^s",
-            "find" => "^f",
-            "open-folder" => "{LWIN}e",
+            "copy" => "Meta+C",
+            "cut" => "Meta+X",
+            "paste" => "Meta+V",
+            "undo" => "Meta+Z",
+            "redo" => "Meta+Shift+Z",
+            "select-all" => "Meta+A",
+            "save" => "Meta+S",
+            "find" => "Meta+F",
+            "open-folder" => "Meta+Shift+G",
             _ => return None,
         },
         _ => return None,
@@ -90,7 +63,7 @@ pub(crate) fn declare() -> Outcome {
             r#"{"type":"object","properties":{"target":{"type":"string"},"requestId":{"type":"string"},"shortcutId":{"type":"string"},"platform":{"type":"string"}},"required":["target","requestId","shortcutId","platform"],"additionalProperties":false}"#,
         ),
         (
-            RESPONSE_POLL,
+            TAKE_RESPONSE,
             r#"{"type":"object","properties":{"requestId":{"type":"string"}},"required":["requestId"],"additionalProperties":false}"#,
         ),
     ] {
@@ -112,7 +85,7 @@ pub(crate) fn invoke(name: &str, args: &str) -> Outcome {
     };
     match name {
         EXECUTE => execute(&value),
-        RESPONSE_POLL => responses::poll(&value),
+        TAKE_RESPONSE => responses::take(&value),
         _ => refused("actionNotFound", "unknown Hotkey action"),
     }
 }
@@ -144,6 +117,9 @@ fn execute(value: &serde_json::Map<String, Value>) -> Outcome {
     });
     match host::device_send(target, EVENT_EXECUTE, &payload.to_string()) {
         Outcome::Ok(_) => {
+            // This stateful instance serializes invocation and event handling. The response
+            // cannot enter on_event until we have recorded the target of the accepted request.
+            responses::track(request_id, target);
             log_info(format!(
                 "hotkey execute queued requestId={request_id} shortcutId={shortcut_id} platform={platform} target={target}"
             ));
@@ -187,16 +163,10 @@ pub(crate) fn on_event(event_json: &str) -> Outcome {
         let Some(status) = payload.get("status").and_then(Value::as_str) else {
             return refused("badArgument", "event response has no status");
         };
-        if !matches!(status, "pending" | "ok" | "error") {
+        if !matches!(status, "ok" | "error") {
             return refused("badArgument", "event response status is invalid");
         }
-        if let Err(error) = responses::store(request_id, Value::Object(payload.clone())) {
-            return error;
-        }
-        log_info(format!(
-            "hotkey response received requestId={request_id} status={status} from={from}"
-        ));
-        return Outcome::Ok(String::new());
+        return responses::receive(request_id, from, payload);
     }
 
     if name != EVENT_EXECUTE {
@@ -243,10 +213,13 @@ mod tests {
 
     #[test]
     fn built_in_shortcuts_have_fixed_chords() {
-        assert_eq!(chord_for("copy", "windows"), Some("^c"));
-        assert_eq!(chord_for("paste", "linux"), Some("ctrl+v"));
-        assert_eq!(chord_for("copy", "desktop"), Some("^c"));
-        assert_eq!(chord_for("open-folder", "desktop"), Some("{LWIN}e"));
+        assert_eq!(chord_for("copy", "windows"), Some("Ctrl+C"));
+        assert_eq!(chord_for("paste", "linux"), Some("Ctrl+V"));
+        assert_eq!(chord_for("copy", "desktop"), Some("Ctrl+C"));
+        assert_eq!(chord_for("open-folder", "desktop"), Some("Meta+E"));
+        assert_eq!(chord_for("open-folder", "linux"), Some("Meta+E"));
+        assert_eq!(chord_for("copy", "macos"), Some("Meta+C"));
+        assert_eq!(chord_for("redo", "macos"), Some("Meta+Shift+Z"));
     }
 
     #[test]
