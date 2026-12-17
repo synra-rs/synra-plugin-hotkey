@@ -29,8 +29,12 @@ Hotkey 是一个手机端快捷键面板：在手机上选择已配对的电脑�
 
 ## 开发
 
+按 `.github/workflows/checks.yml` 中的版本将 synra-js 放在同级目录，先构建界面与测试依赖。
+
 ```text
-pnpm install
+pnpm --dir ../synra-js install --frozen-lockfile
+pnpm --dir ../synra-js --filter @synra/theme --filter @synra/testkit... build
+pnpm install --frozen-lockfile
 pnpm run check
 pnpm test
 pnpm run lint
@@ -38,6 +42,8 @@ cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
+
+运行 `pnpm --dir ui dev`，访问本地开发地址的 `/study.html`，可以对比收藏页和固定动作入口。设备和回执均由测试宿主模拟，试验页面不会打包进插件。
 
 构建真实插件组件需要 Synra Plugin CLI：
 
