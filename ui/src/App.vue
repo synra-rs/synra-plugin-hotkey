@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { HotkeyHost } from './host'
 import type { ColumnCount } from './shortcuts'
-import { UiButton, UiDevicePicker, UiFeedback, UiPage, UiSection } from '@synra/theme/vue'
+import { UiButton, UiDevicePicker, UiFeedback, UiPage, UiPeerSetup, UiSection } from '@synra/theme/vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { windowHost } from './host'
 import ShortcutIcon from './ShortcutIcon.vue'
@@ -27,6 +27,7 @@ const orderedShortcuts = computed(() => order.value.flatMap((id) => {
   const shortcut = shortcutById.get(id)
   return shortcut ? [shortcut] : []
 }))
+const setupBlocked = ref(false)
 const targetOnline = computed(() => Boolean(selected.value?.online))
 const gridStyle = computed(() => ({ '--columns': String(columns.value) }))
 const targetErrorMessage = computed(() => {
@@ -99,6 +100,16 @@ onMounted(() => {
     <template v-else>
       <UiSection class="hotkey-target">
         <UiDevicePicker id="target-computer" v-model="selectedId" :devices="devices" :busy="targetsPending" :disabled="!host" @refresh="refresh" />
+        <UiPeerSetup
+          v-if="host"
+          :target="selected"
+          :probe="host.device.pluginStatus"
+          :open-sync="host.device.openPluginSync"
+          plugin="热键"
+          capability="platform:simulate-keys"
+          permission="模拟按键"
+          @blocked="setupBlocked = $event"
+        />
         <UiFeedback v-if="targetErrorMessage" tone="error" announce="assertive">
           {{ targetErrorMessage }}
         </UiFeedback>
@@ -124,8 +135,10 @@ onMounted(() => {
             type="button"
             class="shortcut-card"
             :class="{ pressed: pressed === shortcut.id, pending: pending.has(shortcut.id) }"
+            :aria-label="selected ? `${shortcut.title} · ${selected.displayName}` : shortcut.title"
             :aria-busy="pending.has(shortcut.id)"
-            :aria-disabled="!targetOnline || pending.has(shortcut.id)"
+            :disabled="setupBlocked"
+            :aria-disabled="setupBlocked || !targetOnline || pending.has(shortcut.id)"
             @click="send(shortcut)"
           >
             <ShortcutIcon :shortcut="shortcut.id" />

@@ -26,6 +26,8 @@ function hostWith(calls: Array<{ action: string, args: unknown }>): HotkeyHost {
     },
     device: {
       list: async () => [computer],
+      pluginStatus: async () => 'enabled',
+      openPluginSync: async () => undefined,
       send: async () => undefined,
       broadcast: async () => undefined,
       onChange: () => () => undefined,
@@ -56,6 +58,41 @@ function hostWith(calls: Array<{ action: string, args: unknown }>): HotkeyHost {
 
 describe('hotkey panel', () => {
   beforeEach(() => localStorage.clear())
+
+  it('checks the selected computer and retries without executing a shortcut', async () => {
+    const calls: Array<{ action: string, args: unknown }> = []
+    const host = hostWith(calls)
+    const confirmations: string[] = []
+    host.device.openPluginSync = async (id) => {
+      confirmations.push(id)
+      throw new Error('unavailable')
+    }
+    let checks = 0
+    host.device.pluginStatus = async (id, cap) => {
+      expect([id, cap]).toEqual([computer.deviceId, 'platform:simulate-keys'])
+      return ++checks === 1 ? 'missing' : 'enabled'
+    }
+    const wrapper = mount(App, { props: { host } })
+    await flushPromises()
+    expect(checks).toBe(0)
+    await wrapper.get('select').setValue(computer.deviceId)
+    await flushPromises()
+    const copy = wrapper.get('[data-testid="shortcut-copy"]')
+    expect(copy.attributes('disabled')).toBeDefined()
+    await copy.trigger('click')
+    expect(confirmations).toEqual([])
+    await wrapper.findAll('button').find(button => button.text() === '同步到设备')!.trigger('click')
+    await flushPromises()
+    expect(confirmations).toEqual([computer.deviceId])
+    expect(wrapper.text()).toContain('无法打开确认页')
+    await wrapper.findAll('button').find(button => button.text() === '重新检查')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('已启用热键')
+    expect(copy.attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('无法打开确认页')
+    expect(calls).toHaveLength(0)
+    wrapper.unmount()
+  })
 
   it('measures hotkey feedback only when requested', async () => {
     const calls: Array<{ action: string, args: unknown }> = []
@@ -103,7 +140,7 @@ describe('hotkey panel', () => {
     finish()
     await flushPromises()
     expect(calls[0].args).toMatchObject({ target: computer.deviceId })
-    expect(wrapper.text()).not.toContain('电脑已执行')
+    expect(wrapper.text()).not.toContain('已执行')
     change([{ ...other, online: false }, computer] as unknown as Snapshot)
     await flushPromises()
     const copy = wrapper.get('[data-testid="shortcut-copy"]')
@@ -127,8 +164,25 @@ describe('hotkey panel', () => {
     await wrapper.get('[data-testid="shortcut-copy"]').trigger('click')
     await flushPromises()
     expect(calls.map(call => call.action)).toEqual(['hotkey.execute', 'hotkey.take-response'])
-    expect(wrapper.text()).toContain('电脑已执行「复制」')
+    expect(wrapper.text()).toContain('我的电脑 · 复制 · 已执行')
     expect(calls[0]?.args).toMatchObject({ target: computer.deviceId, shortcutId: 'copy', platform: 'windows' })
+    wrapper.unmount()
+  })
+
+  it('names the target and shortcut when the desktop denies execution', async () => {
+    const host = hostWith([])
+    host.self.invoke = async () => {
+      throw new Error('simulating keys is not enabled')
+    }
+    const wrapper = mount(App, { props: { host } })
+    await flushPromises()
+    await wrapper.get('select').setValue(computer.deviceId)
+    const copy = wrapper.get('[data-testid="shortcut-copy"]')
+    expect(copy.attributes('aria-label')).toBe('复制 · 我的电脑')
+    await copy.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('我的电脑 · 复制 · 请在电脑端')
+    expect(wrapper.text()).not.toContain('已执行')
     wrapper.unmount()
   })
 

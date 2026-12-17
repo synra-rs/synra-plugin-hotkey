@@ -7,6 +7,7 @@ import { useTiming } from './timing'
 
 interface Target {
   deviceId: string
+  displayName: string
   online: boolean
   platform: string
 }
@@ -31,8 +32,12 @@ export function useShortcutBoard(host: HotkeyHost | undefined, target: () => Tar
     pressed.value = shortcut.id
     const record = timing.begin()
     const finish = (outcome: 'success' | 'error' | 'timeout', text: string) => {
-      if (ticket === latest)
-        feedback.value = { tone: outcome === 'timeout' ? 'error' : outcome, text }
+      if (ticket === latest) {
+        feedback.value = {
+          tone: outcome === 'timeout' ? 'error' : outcome,
+          text: `${computer.displayName} · ${shortcut.title} · ${text}`,
+        }
+      }
       record?.(outcome, ticket === latest)
     }
     clearTimeout(pressedTimer)
@@ -49,7 +54,7 @@ export function useShortcutBoard(host: HotkeyHost | undefined, target: () => Tar
       if (!response)
         finish('timeout', messageFor('timeout'))
       else if (response.status === 'ok')
-        finish('success', `电脑已执行「${shortcut.title}」。`)
+        finish('success', '已执行')
       else
         finish('error', failureMessage({ code: response.code ?? 'internal', message: response.message }))
     }
