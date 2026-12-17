@@ -17,73 +17,78 @@
       "artifact": "plugin.wasm",
       "stateful": true
     },
-    "ui": {
-      "artifact": "ui.zip",
-      "entry": "index.html"
+    "view": {
+      "entry": "hotkey",
+      "bindings": [
+        "select",
+        "prev",
+        "next",
+        "change",
+        "edit",
+        "done",
+        "columns",
+        "send",
+        "move"
+      ]
     }
   },
   "capabilities": [
     {
       "cap": "device:list",
-      "reason": "显示已配对的电脑，由你选择快捷键要发送到的设备。"
+      "reason": "显示已配对的电脑，由你选择快捷键要发送到的设备。",
+      "optional": true
     },
     {
       "cap": "device:send:*",
-      "reason": "向你明确选择的电脑发送固定快捷键请求。"
+      "reason": "向你明确选择的电脑发送固定快捷键请求。",
+      "optional": true
     },
     {
       "cap": "platform:simulate-keys",
-      "reason": "仅电脑端使用：执行用户在手机上明确点击的固定系统快捷键。"
-    },
-    {
-      "cap": "log:*",
-      "reason": "记录快捷键请求到达、平台执行和响应发送的诊断日志。"
-    },
-    {
-      "cap": "action:declare:*",
-      "reason": "注册热键面板发送请求和读取执行结果的动作。"
-    },
-    {
-      "cap": "event:emit:_plugin.@synra-plugin/hotkey.ready",
-      "reason": "收到目标电脑的回执后，通知本机热键面板读取结果。"
+      "reason": "仅电脑端使用：执行用户在手机上明确点击的固定系统快捷键。",
+      "optional": true
     },
     {
       "cap": "event:subscribe:_plugin.@synra-plugin/hotkey.*",
-      "reason": "接收手机发来的固定快捷键请求和电脑端执行结果。"
-    }
-  ],
-  "actions": [
-    {
-      "name": "hotkey.execute",
-      "description": "向明确选择的电脑发送一个内置系统快捷键。"
+      "reason": "接收手机发来的固定快捷键请求和电脑端执行结果。",
+      "optional": true
     },
     {
-      "name": "hotkey.take-response",
-      "description": "读取电脑端执行固定快捷键后的结果。"
+      "cap": "event:subscribe:_synra.device.changed",
+      "reason": "所选电脑离线或取消配对时刷新面板。",
+      "optional": true
+    },
+    {
+      "cap": "storage:local:read",
+      "reason": "读取上次保存的列数与按键顺序。",
+      "optional": true
+    },
+    {
+      "cap": "storage:local:write",
+      "reason": "在本机保存列数与按键顺序。",
+      "optional": true
     }
   ],
+  "actions": [],
   "events": [
     {
       "name": "_plugin.@synra-plugin/hotkey.execute",
       "payload": {
         "type": "object",
-        "required": ["requestId", "shortcutId", "platform"],
         "properties": {
-          "requestId": { "type": "string", "maxLength": 128 },
-          "shortcutId": { "type": "string", "maxLength": 64 },
-          "platform": { "type": "string", "maxLength": 16 }
+          "requestId": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "shortcutId": {
+            "type": "string",
+            "maxLength": 64
+          }
         },
-        "additionalProperties": false
-      }
-    },
-    {
-      "name": "_plugin.@synra-plugin/hotkey.ready",
-      "payload": {
-        "type": "object",
-        "required": ["requestId"],
-        "properties": {
-          "requestId": { "type": "string", "maxLength": 128 }
-        },
+        "required": [
+          "requestId",
+          "shortcutId"
+        ],
         "additionalProperties": false
       }
     },
@@ -91,19 +96,35 @@
       "name": "_plugin.@synra-plugin/hotkey.response",
       "payload": {
         "type": "object",
-        "required": ["requestId", "status"],
         "properties": {
-          "requestId": { "type": "string", "maxLength": 128 },
-          "status": { "type": "string", "maxLength": 16 },
-          "code": { "type": "string", "maxLength": 64 },
-          "message": { "type": "string", "maxLength": 256 }
+          "requestId": {
+            "type": "string",
+            "maxLength": 36
+          },
+          "shortcutId": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "status": {
+            "type": "string",
+            "maxLength": 16
+          }
         },
+        "required": [
+          "requestId",
+          "shortcutId",
+          "status"
+        ],
         "additionalProperties": false
       }
     }
   ],
   "handles": [
-    { "event": "_plugin.@synra-plugin/hotkey.execute" },
-    { "event": "_plugin.@synra-plugin/hotkey.response" }
+    {
+      "event": "_synra.device.changed"
+    },
+    {
+      "event": "_plugin.@synra-plugin/hotkey.*"
+    }
   ]
 }

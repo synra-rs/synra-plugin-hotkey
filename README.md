@@ -1,58 +1,22 @@
 # Synra 热键
 
-Hotkey 是一个手机端快捷键面板：在手机上选择已配对的电脑，点击固定的快捷键方块，让电脑执行对应的系统组合键。
+在控制端选择已配对的电脑，点按复制、剪切、粘贴、撤销、重做、全选、保存、查找或打开文件夹。桌面接收页显示本机平台、按键能力和授权状态。
 
-## 当前功能
+**当前验证范围为桌面回环。** 原生宿主的测试构建可模拟控制端并记录按键。生产桌面端未开放模拟按键，手机端尚未真机验收。
 
-- 打开插件后直接展示系统基础快捷键列表。
-- 方块按“图标、中文动作名称、灰色小号快捷键组合”展示。
-- 点击方块触发固定快捷键，并显示按下反馈。
-- 编辑模式支持拖拽调整方块顺序。
-- 支持每行 3、4、5 列，方块保持正方形并自动适配屏幕宽度。
-- 列数和方块顺序保存在手机端偏好中。
-- 快捷键组合由插件内置，不能修改或新增。
-- 发送请求会携带目标电脑的平台，电脑端再转换为该平台的固定按键格式。
+## 使用与权限
 
-当前内置快捷键包括复制、剪切、粘贴、撤销、重做、全选、保存、查找和打开文件夹。
-
-## 运行方式
-
-1. 在 Synra 中配对手机和电脑，并允许本插件的设备发送和电脑端模拟按键权限。
-2. 在手机端打开本插件，选择一台在线电脑。
-3. 点击快捷键方块；编辑时先点击“编辑”，拖拽完成后点击“完成”。
-
-电脑端还必须在 Synra 主机设置中开启系统级“允许插件模拟按键”策略；插件权限页的 `platform:simulate-keys` 授权与这项主机策略是两层独立开关。
-
-电脑端只作为事件接收端执行固定快捷键。插件不会把任意按键字符串交给电脑端，电脑端只接受内置快捷键 ID，并在接收端映射为平台格式。
-
-界面图标使用 UnoCSS 的 `presetIcons`，Carbon 图标在构建时内联到 `ui.zip`，运行时不依赖网络。
+- 组件用宿主提供的角色区分控制端和接收端。控制端需要 `device:list`，每次打开页面都要重新选电脑。允许订阅 `_synra.device.changed` 后，设备状态变化会触发刷新。
+- 两端均需 `device:send:*` 和本插件消息订阅。仅接收端需要 `platform:simulate-keys`。接收端使用本机平台映射固定动作，拒绝未知 ID 和额外参数。可以在插件管理中停用或撤权。
+- 同一按键有待处理请求时不可再按。不同按键各自等待 5 秒。超时只说明未收到回执，操作可能已经生效。请先核实对端，插件不会自动重发。
+- 切换目标、目标离线或页面关闭时清除当前反馈。已经发出的请求仍可能执行。
+- 点「编辑布局」选择 3、4 或 5 列。先点要移动的按键，再点目标位置。保存布局需要本地存储写权限，重新加载需要读权限。只保存列数和顺序。
 
 ## 开发
 
-按 `.github/workflows/checks.yml` 中的版本将 synra-js 放在同级目录，先构建界面与测试依赖。
+[构建和验证](./CONTRIBUTING.md)使用 Rust SDK 与 Synra Plugin CLI。组件返回原生控件树，宿主负责布局、交互与焦点。包内只有 `manifest.json` 和 `plugin.wasm`。
 
-```text
-pnpm --dir ../synra-js install --frozen-lockfile
-pnpm --dir ../synra-js --filter @synra/theme --filter @synra/testkit... build
-pnpm install --frozen-lockfile
-pnpm run check
-pnpm test
-pnpm run lint
-cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-```
-
-运行 `pnpm --dir ui dev`，访问本地开发地址的 `/study.html`，可以对比收藏页和固定动作入口。设备和回执均由测试宿主模拟，试验页面不会打包进插件。
-
-构建真实插件组件需要 Synra Plugin CLI：
-
-```text
-synra-plugin build
-synra-plugin verify --dir dist
-```
-
-设计文档位于 [ai-docs/design-docs](./ai-docs/design-docs)。
+[设计记录](./ai-docs/design-docs/README.md)保留了最初的交互草案。
 
 ## 许可证
 

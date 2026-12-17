@@ -1,62 +1,33 @@
 # Plugin development
 
-## Development
-
-Rust is pinned in `rust-toolchain.toml`. The SDK Git revision in `Cargo.toml` and author CLI
-revision in `.github/workflows/checks.yml` must agree, with a committed `Cargo.lock`.
-Install the CLI directly from that Git revision; no sibling checkout is required.
-
-The UI uses `@synra/theme` from a separate `../synra-js` checkout. Use the revision listed
-in `.github/workflows/checks.yml` and build the theme before installing this plugin's
-JavaScript dependencies:
-
-```sh
-pnpm --dir ../synra-js install --frozen-lockfile
-pnpm --dir ../synra-js --filter @synra/theme build
-```
+Use the pinned Rust toolchain and commit `Cargo.lock`. The SDK and CLI share the reviewed
+[Core revision](https://github.com/synra-rs/synra-core/commit/d5b620937b511ee54af12a5117c8e1c3cd8e328a).
 
 ```sh
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
-cargo install synra-plugin-cli --git https://github.com/synra-rs/synra-core.git --rev 3f174b0a1636c937038a114d10c9760b34f049af --locked
-pnpm install --frozen-lockfile
-pnpm run lint
-pnpm run check
-pnpm test
+cargo +1.88.0 check --locked --all-targets
+cargo +1.88.0 check --locked --target wasm32-unknown-unknown
+cargo install synra-plugin-cli --git https://github.com/synra-rs/synra-core.git --rev d5b620937b511ee54af12a5117c8e1c3cd8e328a --locked
 synra-plugin build
 synra-plugin verify --dir dist
-git diff --exit-code -- Cargo.lock
+synra-plugin pack --dir dist --out dist/hotkey.synra
 ```
 
-The CLI converts the SDK-generated module to a real component and verifies its binary ABI
-and manifest. `plugin.wasm` and Cargo output are ignored. CI checks development artifacts
-without releasing or publishing packages.
+The CLI encodes the Rust module into a component. The local archive contains the manifest and
+component. Keep temporary credentials outside the package. The local test build is unsigned.
+CI verifies the real binary, import declarations and archive construction.
 
-## Hotkey contract
+## Boundaries
 
-- The phone invokes `hotkey.execute` with an explicitly selected target device, its platform and a
-  built-in shortcut ID. The action never accepts an arbitrary key chord.
-- The plugin sends the shortcut ID over `_plugin.@synra-plugin/hotkey.execute` and the computer
-  maps that ID to its fixed platform chord before calling `platform:simulate-keys`.
-- The phone accepts a reply only for a pending request and the selected device. It stores the first
-  result before emitting `_plugin.@synra-plugin/hotkey.ready` locally. This notification carries only
-  a request ID. The page consumes the result through `hotkey.take-response` and makes one recovery
-  read if a notification is missed. A timeout never repeats the shortcut.
-- Every request is bounded by a validated device ID, request ID and shortcut ID. Unknown IDs are
-  rejected before any host call.
-- The plugin grant and the desktop host's separate `simulate_keys` policy are both required. A
-  `SimulateKeysNotGranted` response is surfaced as a settings instruction instead of being shown as
-  a generic transport failure.
-- Native key simulation, device delivery and permission prompts require acceptance on a real
-  Synra phone and computer; unit tests and `synra-plugin verify` cover different layers.
+- `src/guest.rs` exports one stateful component. `src/page.rs` owns the current page ID and revision. All user actions enter through declared native bindings.
+- `src/board.rs` owns selection and one pending slot per shortcut. Register the request before queueing it. Replace the schedule with all remaining deadlines after an interaction.
+- `src/board/render.rs` emits standard controls. Only `src/layout.rs` accesses persisted preferences.
+- `src/events.rs` checks sender, payload and correlation. The receiver uses its own activation platform to look up a fixed chord in `src/shortcuts.rs`.
+- `src/receiver.rs` keeps at most 256 results for 60 seconds per live instance. A matching retry returns the recorded decision. A conflicting ID is refused. Full capacity rejects new requests until space expires. There is no durable exactly-once guarantee after restart.
 
-## UI verification
+## Desktop acceptance
 
-The Vue tests cover shortcut labels and Carbon icons, fixed action IDs and target platform,
-target decoding, column switching and moving shortcuts with keyboard-accessible buttons. The UI
-keeps fixed shortcut definitions and persists only column count and order. Exercise the drag
-handles on a touch device as part of acceptance.
-
-See the [Hotkey design documents](./ai-docs/design-docs) and the [official plugin contract](https://github.com/synra-rs/design-docs/blob/main/29-official-plugins.md).
+Run `.\scripts\hotkey.ps1` from a sibling [native app](https://github.com/synra-rs/synra) checkout with the same Core revision. Use `-HostOnly` to skip the GPUI window. The tests pair two disposable hosts, load two real instances and replace keyboard effects with a recorder. Never connect the recorder to a production input API.

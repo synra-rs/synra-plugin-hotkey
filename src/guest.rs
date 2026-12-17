@@ -1,15 +1,24 @@
-//! Stateful hotkey actions and the desktop receiver.
+//! Native Hotkey panel and the desktop receiver.
 
 use synra_plugin_sdk::{Error, Outcome, exports};
 
-struct Plugin;
+use crate::page::STATE;
+
+pub(crate) struct Plugin;
 
 impl exports::synra::plugin::lifecycle::Guest for Plugin {
-    fn activate(_config_json: String) -> Outcome {
-        crate::actions::declare()
+    fn activate(config_json: String) -> Outcome {
+        let config: serde_json::Value = serde_json::from_str(&config_json).unwrap_or_default();
+        STATE.with_borrow_mut(|s| {
+            *s = Default::default();
+            s.platform = config["platform"].as_str().unwrap_or_default().to_owned();
+        });
+        Outcome::Ok(String::new())
     }
 
-    fn deactivate() {}
+    fn deactivate() {
+        STATE.with_borrow_mut(|s| *s = Default::default());
+    }
 
     fn migrate(_from_version: String, _to_version: String) -> Outcome {
         Outcome::Ok(String::new())
@@ -20,7 +29,14 @@ impl exports::synra::plugin::lifecycle::Guest for Plugin {
     }
 
     fn on_event(event_json: String) -> Outcome {
-        crate::actions::on_event(&event_json)
+        STATE.with_borrow_mut(|s| {
+            crate::events::deliver(
+                &event_json,
+                s.page.as_mut().and_then(|p| p.board.as_mut()),
+                &mut s.receiver,
+                &s.platform,
+            )
+        })
     }
 }
 
@@ -35,17 +51,17 @@ impl exports::synra::plugin::share::Guest for Plugin {
 }
 
 impl exports::synra::plugin::actions::Guest for Plugin {
-    fn invoke(name: String, args_json: String) -> Outcome {
-        crate::actions::invoke(&name, &args_json)
+    fn invoke(_: String, _: String) -> Outcome {
+        refused()
     }
 }
 
 fn refused() -> Outcome {
     Outcome::Err(Error {
         code: "actionNotFound".to_owned(),
-        message: "this plugin has not implemented a share action".to_owned(),
+        message: "Hotkey only accepts native view interactions".to_owned(),
         details: None,
     })
 }
 
-synra_plugin_sdk::export!(Plugin);
+synra_plugin_sdk::export!(Plugin, views);
