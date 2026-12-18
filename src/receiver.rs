@@ -7,8 +7,12 @@ const CAPACITY: usize = 256;
 const WINDOW_MS: u64 = 60_000;
 pub const KEYS: &str = "platform:simulate-keys";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResultCode {
+    Pending(String),
+    Sent,
+    Declined,
+    Expired,
     Done,
     Denied,
     Unsupported,
@@ -17,8 +21,12 @@ pub enum ResultCode {
     Conflict,
 }
 impl ResultCode {
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Pending(_) => "review",
+            Self::Sent => "sent",
+            Self::Declined => "declined",
+            Self::Expired => "expired",
             Self::Done => "ok",
             Self::Denied => "denied",
             Self::Unsupported => "unsupported",
@@ -54,7 +62,8 @@ pub fn perform(chord: &str) -> ResultCode {
         return ResultCode::Denied;
     }
     match host::platform_simulate_keys(chord) {
-        Outcome::Ok(_) => ResultCode::Done,
+        Outcome::Ok(body) => admission(&body),
+        Outcome::Err(e) if e.code == "busy" => ResultCode::Busy,
         Outcome::Err(e) if matches!(e.code.as_str(), "capabilityDenied" | "capability_denied") => {
             ResultCode::Denied
         }
@@ -62,7 +71,37 @@ pub fn perform(chord: &str) -> ResultCode {
     }
 }
 
+fn admission(body: &str) -> ResultCode {
+    // Core serializes the loopback recorder's successful unit return as null.
+    if body == "null" {
+        return ResultCode::Done;
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return ResultCode::Failed;
+    };
+    match value["approval"].as_str() {
+        Some(id) if crate::events::uuid(id) => ResultCode::Pending(id.into()),
+        _ => ResultCode::Failed,
+    }
+}
+
 impl Receiver {
+    pub fn finish(
+        &mut self,
+        from: &str,
+        ticket: &str,
+        result: ResultCode,
+        now: u64,
+    ) -> Option<(&str, &str)> {
+        let entry = self.seen.iter_mut().find(|r| {
+            r.from == from
+                && r.expires > now
+                && matches!(&r.result, ResultCode::Pending(id) if id == ticket)
+        })?;
+        entry.result = result;
+        Some((&entry.id, &entry.shortcut))
+    }
+
     pub fn resolve(
         &mut self,
         from: &str,
@@ -77,7 +116,7 @@ impl Receiver {
         }
         if let Some(r) = self.seen.iter().find(|r| r.id == id && r.from == from) {
             return if r.shortcut == shortcut {
-                r.result
+                r.result.clone()
             } else {
                 ResultCode::Conflict
             };
@@ -94,7 +133,7 @@ impl Receiver {
             id: id.into(),
             shortcut: shortcut.into(),
             expires: now.saturating_add(WINDOW_MS),
-            result,
+            result: result.clone(),
         });
         result
     }
@@ -128,6 +167,40 @@ mod tests {
         );
         assert_eq!(calls.get(), 1);
     }
+    #[test]
+    fn review_binds_one_ticket_to_one_peer_and_caches_only_the_final_status() {
+        let mut receiver = Receiver::default();
+        let ticket = "11111111-1111-4111-8111-111111111111";
+        let body = serde_json::json!({"approval":ticket}).to_string();
+        assert_eq!(admission("null"), ResultCode::Done);
+        for input in ["", "{}", "ok", r#"{"approval":"bad"}"#] {
+            assert_eq!(admission(input), ResultCode::Failed);
+        }
+        let start = receiver.resolve("peer", "id", "save", "windows", 0, |_| admission(&body));
+        assert_eq!(start, ResultCode::Pending(ticket.into()));
+        let replay = |r: &mut Receiver| {
+            r.resolve("peer", "id", "save", "windows", 5, |_| ResultCode::Conflict)
+        };
+        assert_eq!(replay(&mut receiver), start);
+        for (peer, id, time) in [
+            ("other", ticket, 1),
+            ("peer", "bad", 2),
+            ("peer", ticket, WINDOW_MS),
+        ] {
+            assert!(receiver.finish(peer, id, ResultCode::Sent, time).is_none());
+        }
+        assert_eq!(
+            receiver.finish("peer", ticket, ResultCode::Declined, 4),
+            Some(("id", "save"))
+        );
+        assert!(
+            receiver
+                .finish("peer", ticket, ResultCode::Sent, 5)
+                .is_none()
+        );
+        assert_eq!(replay(&mut receiver), ResultCode::Declined);
+    }
+
     #[test]
     fn saturation_cannot_evict_a_recent_request() {
         let mut receiver = Receiver::default();

@@ -1,4 +1,4 @@
-//! The transport authenticates devices. Verify the sender plugin and correlate
+//! Verify the declared peer and sender plugin, then correlate
 //! each business response independently of its transport envelope.
 use crate::{
     board::{Board, EXECUTE},
@@ -18,7 +18,7 @@ fn rejected() -> Outcome {
     })
 }
 
-fn uuid(value: &str) -> bool {
+pub(crate) fn uuid(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(i, c)| {
             if matches!(i, 8 | 13 | 18 | 23) {
@@ -29,11 +29,16 @@ fn uuid(value: &str) -> bool {
         })
 }
 
+enum Reply {
+    Review,
+    Final(&'static str),
+}
+
 struct Message<'a> {
     from: &'a str,
     id: &'a str,
     shortcut: &'a str,
-    reply: Option<&'static str>,
+    reply: Option<Reply>,
 }
 
 fn decode(value: &Value) -> Option<Message<'_>> {
@@ -53,12 +58,16 @@ fn decode(value: &Value) -> Option<Message<'_>> {
     let reply = match value["event"].as_str()? {
         EXECUTE if payload.len() == 2 => None,
         RESPONSE if payload.len() == 3 => Some(match payload.get("status")?.as_str()? {
-            "ok" => "已执行",
-            "denied" => "接收端未授权模拟按键",
-            "unsupported" => "接收端未开放模拟按键",
-            "failed" => "接收端执行失败",
-            "busy" => "接收端繁忙",
-            "conflict" => "请求编号冲突",
+            "review" => Reply::Review,
+            "sent" => Reply::Final("按键已发送，请核实效果"),
+            "declined" => Reply::Final("接收端已拒绝"),
+            "expired" => Reply::Final("接收端确认超时"),
+            "ok" => Reply::Final("已执行"),
+            "denied" => Reply::Final("接收端未授权模拟按键"),
+            "unsupported" => Reply::Final("接收端未开放模拟按键"),
+            "failed" => Reply::Final("接收端执行失败"),
+            "busy" => Reply::Final("接收端繁忙"),
+            "conflict" => Reply::Final("请求编号冲突"),
             _ => return None,
         }),
         _ => return None,
@@ -69,6 +78,35 @@ fn decode(value: &Value) -> Option<Message<'_>> {
         shortcut,
         reply,
     })
+}
+
+fn completion(value: &Value, receiver: &mut Receiver, now: u64) -> Option<Outcome> {
+    let from = value["from"].as_str()?;
+    let ticket = value["requestId"].as_str()?;
+    let payload = value["payload"].as_object()?;
+    if value.get("senderPluginId").is_some()
+        || !uuid(from)
+        || !uuid(ticket)
+        || payload.len() != 2
+        || payload.get("action")? != crate::receiver::KEYS
+    {
+        return None;
+    }
+    let result = match payload.get("status")?.as_str()? {
+        "completed" => ResultCode::Sent,
+        "declined" => ResultCode::Declined,
+        "failed" => ResultCode::Failed,
+        "expired" => ResultCode::Expired,
+        _ => return None,
+    };
+    let status = result.as_str();
+    let (id, shortcut) = receiver.finish(from, ticket, result, now)?;
+    Some(respond(from, id, shortcut, status))
+}
+
+fn respond(from: &str, id: &str, shortcut: &str, status: &str) -> Outcome {
+    let payload = json!({"requestId":id,"shortcutId":shortcut,"status":status});
+    host::device_send(from, RESPONSE, &payload.to_string())
 }
 
 pub fn deliver(
@@ -86,6 +124,9 @@ pub fn deliver(
     {
         return Outcome::Ok(String::new());
     }
+    if value["event"] == "_synra.action.completed" {
+        return completion(&value, receiver, host::env_monotonic_ms()).unwrap_or_else(rejected);
+    }
     let Some(Message {
         from,
         id,
@@ -96,7 +137,11 @@ pub fn deliver(
         return rejected();
     };
     let now = host::env_monotonic_ms();
-    if let Some(result) = reply {
+    if let Some(reply) = reply {
+        let result = match reply {
+            Reply::Review => None,
+            Reply::Final(text) => Some(text),
+        };
         return if board.is_some_and(|b| b.receive(from, id, shortcut, result, now)) {
             Outcome::Ok(String::new())
         } else {
@@ -110,8 +155,7 @@ pub fn deliver(
         return rejected();
     }
     let result: ResultCode = receiver.resolve(from, id, shortcut, platform, now, perform);
-    let payload = json!({"requestId":id,"shortcutId":shortcut,"status":result.as_str()});
-    host::device_send(from, RESPONSE, &payload.to_string())
+    respond(from, id, shortcut, result.as_str())
 }
 
 #[cfg(test)]

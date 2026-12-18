@@ -97,6 +97,9 @@ impl Board {
             for (i, slot) in self.slots.iter().enumerate() {
                 let detail = match slot {
                     Slot::Idle => continue,
+                    Slot::Waiting {
+                        reviewing: true, ..
+                    } => "请在电脑首页确认",
                     Slot::Waiting { .. } => "等待对端回执",
                     Slot::Finished(text) => text,
                 };

@@ -14,6 +14,16 @@ mod tests;
 pub const EXECUTE: &str = "_plugin.@synra-plugin/hotkey.execute";
 const TIMEOUT: u64 = 5000;
 
+// Schedule the review wakeup at send time. A later event invalidates the
+// view but cannot install a timer. Five-second buckets share at most two
+// extra timers across the nine unacknowledged buttons.
+fn review_deadline(initial: u64) -> u64 {
+    initial
+        .div_ceil(TIMEOUT)
+        .saturating_mul(TIMEOUT)
+        .saturating_add(35_000)
+}
+
 #[derive(Default)]
 enum Slot {
     #[default]
@@ -21,6 +31,7 @@ enum Slot {
     Waiting {
         id: String,
         until: u64,
+        reviewing: bool,
     },
     Finished(&'static str),
 }
@@ -89,6 +100,23 @@ impl Board {
             .collect()
     }
 
+    fn schedule(&self) -> Vec<u64> {
+        let mut times = self.deadlines();
+        for slot in &self.slots {
+            if let Slot::Waiting {
+                until,
+                reviewing: false,
+                ..
+            } = slot
+            {
+                times.push(review_deadline(*until));
+            }
+        }
+        times.sort_unstable();
+        times.dedup();
+        times
+    }
+
     pub fn interact(&mut self, node: u32, binding: &str) -> Result<ViewEffect, ViewError> {
         if self.editing {
             self.edit(node, binding)?;
@@ -128,7 +156,7 @@ impl Board {
                 _ => return Err(ViewError::Rejected),
             }
         }
-        Ok(ViewEffect::RefreshSchedule(self.deadlines()))
+        Ok(ViewEffect::RefreshSchedule(self.schedule()))
     }
 
     fn edit(&mut self, node: u32, binding: &str) -> Result<(), ViewError> {
@@ -176,6 +204,7 @@ impl Board {
         *slot = Slot::Waiting {
             id,
             until: now.saturating_add(TIMEOUT),
+            reviewing: false,
         };
         if !queue(&peer, &payload) {
             *slot = Slot::Finished("发送失败，请检查连接和授权");
@@ -188,7 +217,7 @@ impl Board {
         from: &str,
         id: &str,
         shortcut: &str,
-        result: &'static str,
+        result: Option<&'static str>,
         now: u64,
     ) -> bool {
         if self.target().map(|peer| peer.id.as_str()) != Some(from) {
@@ -198,10 +227,23 @@ impl Board {
             return false;
         };
         let slot = &mut self.slots[index];
-        if !matches!(slot, Slot::Waiting{id:current,until} if current==id && now<*until) {
+        let Slot::Waiting {
+            id: current,
+            until,
+            reviewing,
+        } = slot
+        else {
+            return false;
+        };
+        if current != id || now >= *until {
             return false;
         }
-        *slot = Slot::Finished(result);
+        if let Some(text) = result {
+            *slot = Slot::Finished(text);
+        } else if !*reviewing {
+            *until = review_deadline(*until);
+            *reviewing = true;
+        }
         true
     }
 }
