@@ -18,6 +18,8 @@
       "stateful": true
     },
     "view": {
+      "protocol": 1,
+      "components": { "mobile": ["grid"] },
       "entry": "hotkey",
       "bindings": [
         "select",
