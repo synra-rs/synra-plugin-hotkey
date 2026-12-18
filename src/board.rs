@@ -1,7 +1,9 @@
 //! Pending requests belong to one open page and one explicitly selected computer.
 use crate::{layout::Layout, shortcuts::KEYS};
 use synra_plugin_sdk::{
-    DeviceKind, DeviceTarget, Outcome, host,
+    DeviceTarget, Outcome,
+    devices::DesktopPicker,
+    host,
     views::{ViewEffect, ViewError},
 };
 
@@ -10,7 +12,6 @@ mod render;
 mod tests;
 
 pub const EXECUTE: &str = "_plugin.@synra-plugin/hotkey.execute";
-const PAGE: usize = 6;
 const TIMEOUT: u64 = 5000;
 
 #[derive(Default)]
@@ -28,9 +29,7 @@ pub struct Board {
     layout: Layout,
     editing: bool,
     moving: Option<usize>,
-    devices: Vec<DeviceTarget>,
-    offset: usize,
-    selected: Option<String>,
+    devices: DesktopPicker,
     slots: [Slot; KEYS.len()],
     notice: Option<&'static str>,
 }
@@ -41,21 +40,18 @@ impl Board {
             layout,
             editing: false,
             moving: None,
-            devices: vec![],
-            offset: 0,
-            selected: None,
+            devices: DesktopPicker::default(),
             slots: Default::default(),
             notice: None,
         }
     }
 
     fn target(&self) -> Option<&DeviceTarget> {
-        let id = self.selected.as_ref()?;
-        self.devices.iter().find(|p| p.online && &p.id == id)
+        self.devices.online()
     }
 
     fn reset(&mut self) {
-        self.selected = None;
+        self.devices.deselect();
         self.slots = Default::default();
         self.editing = false;
         self.moving = None;
@@ -63,14 +59,7 @@ impl Board {
     }
 
     fn update(&mut self, devices: Vec<DeviceTarget>, now: u64) {
-        self.devices = devices
-            .into_iter()
-            .filter(|p| matches!(p.kind, DeviceKind::Desktop))
-            .collect();
-        if self.offset >= self.devices.len() {
-            self.offset = 0;
-        }
-        if self.selected.is_some() && self.target().is_none() {
+        if self.devices.update(devices) {
             self.reset();
             self.notice = Some("所选电脑已离线或移除，请重新选择");
         }
@@ -106,16 +95,11 @@ impl Board {
         } else if self.target().is_none() {
             match (node, binding) {
                 (10..=15, "select") => {
-                    let target = self
-                        .devices
-                        .get(self.offset + (node - 10) as usize)
-                        .filter(|p| p.online)
-                        .ok_or(ViewError::Rejected)?;
-                    self.selected = Some(target.id.clone());
+                    self.devices.select((node - 10) as usize)?;
                     self.notice = None;
                 }
-                (16, "prev") if self.offset >= PAGE => self.offset -= PAGE,
-                (17, "next") if self.offset + PAGE < self.devices.len() => self.offset += PAGE,
+                (16, "prev") => self.devices.turn(false)?,
+                (17, "next") => self.devices.turn(true)?,
                 _ => return Err(ViewError::Rejected),
             }
         } else {
@@ -207,7 +191,7 @@ impl Board {
         result: &'static str,
         now: u64,
     ) -> bool {
-        if self.selected.as_deref() != Some(from) {
+        if self.target().map(|peer| peer.id.as_str()) != Some(from) {
             return false;
         }
         let Some(index) = KEYS.iter().position(|(s, _)| *s == shortcut) else {

@@ -20,7 +20,7 @@ impl Board {
                     "选择要控制的电脑"
                 },
             ));
-            for (i, peer) in self.devices.iter().skip(self.offset).take(PAGE).enumerate() {
+            for (i, peer) in self.devices.visible().iter().enumerate() {
                 let suffix = peer.id.get(28..).unwrap_or_default();
                 let state = if peer.online { "在线" } else { "离线" };
                 nodes.push(Node::button(
@@ -30,10 +30,10 @@ impl Board {
                     peer.online,
                 ));
             }
-            if self.offset >= PAGE {
+            if self.devices.can_turn(false) {
                 nodes.push(Node::button(16, "上一页", "prev", true));
             }
-            if self.offset + PAGE < self.devices.len() {
+            if self.devices.can_turn(true) {
                 nodes.push(Node::button(17, "下一页", "next", true));
             }
             return nodes;

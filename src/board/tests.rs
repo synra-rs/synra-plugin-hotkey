@@ -1,5 +1,5 @@
 use super::*;
-use synra_plugin_sdk::DevicePlatform;
+use synra_plugin_sdk::{DeviceKind, DevicePlatform};
 
 fn device(id: &str, online: bool) -> DeviceTarget {
     DeviceTarget {
@@ -69,12 +69,12 @@ fn reorder_does_not_retarget_and_disconnect_requires_new_selection() {
     assert_eq!(board.deadlines(), [TIMEOUT + 1]);
     board.update(vec![device("other", true), device("computer", false)], 2);
     assert!(board.deadlines().is_empty());
-    assert!(board.selected.is_none());
+    assert!(board.target().is_none());
     assert!(board.interact(11, "select").is_err());
     assert!(board.interact(10, "select").is_ok());
     assert!(!board.receive("computer", "a", "copy", "ok", 3));
     board.update(vec![], 4);
-    assert!(board.selected.is_none());
+    assert!(board.target().is_none());
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn pagination_and_edit_mode_never_trigger_a_send() {
     assert!(board.interact(17, "next").is_ok());
     assert!(board.interact(12, "select").is_err());
     assert!(board.interact(11, "select").is_ok());
-    assert_eq!(board.selected.as_deref(), Some("7"));
+    assert_eq!(board.target().map(|peer| peer.id.as_str()), Some("7"));
     assert!(board.interact(20, "edit").is_ok());
     assert!(board.interact(100, "send").is_err());
     assert!(board.interact(35, "columns").is_ok());
