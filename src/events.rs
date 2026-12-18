@@ -124,6 +124,14 @@ pub fn deliver(
     {
         return Outcome::Ok(String::new());
     }
+    if value["event"] == "_synra.plugin.status.checked" {
+        let check = board.and_then(|b| b.check.as_mut());
+        return if check.is_some_and(|c| c.receive(&value, host::env_monotonic_ms())) {
+            Outcome::Ok(String::new())
+        } else {
+            rejected()
+        };
+    }
     if value["event"] == "_synra.action.completed" {
         return completion(&value, receiver, host::env_monotonic_ms()).unwrap_or_else(rejected);
     }

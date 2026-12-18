@@ -1,7 +1,7 @@
 {
   "$schema": "https://synra-app.dev/schema/manifest/v1.json",
   "id": "@synra-plugin/hotkey",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Synra 热键",
   "description": "在手机上触发电脑的系统基础快捷键。",
   "publisher": {
@@ -30,7 +30,10 @@
         "done",
         "columns",
         "send",
-        "move"
+        "move",
+        "back",
+        "checkSetup",
+        "syncPlugin"
       ]
     }
   },

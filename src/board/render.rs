@@ -67,12 +67,11 @@ impl Board {
             }
         } else {
             nodes.push(Node::button(18, "更换电脑", "change", true));
-            nodes.push(Node::button(
-                20,
-                "编辑布局",
-                "edit",
-                self.deadlines().is_empty(),
-            ));
+            if let Some(check) = &self.check {
+                check.render(&mut nodes);
+                return nodes;
+            }
+            nodes.push(Node::button(20, "编辑布局", "edit", !self.waiting()));
         }
         let ids: Vec<_> = self.layout.order.iter().map(|&i| 100 + i as u32).collect();
         nodes.push(Node::grid(5, self.layout.columns, ids));
@@ -94,6 +93,9 @@ impl Board {
             ));
         }
         if !self.editing {
+            if !self.waiting() {
+                nodes.push(PeerCheck::entry());
+            }
             for (i, slot) in self.slots.iter().enumerate() {
                 let detail = match slot {
                     Slot::Idle => continue,

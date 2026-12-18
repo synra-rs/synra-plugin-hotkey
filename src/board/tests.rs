@@ -34,6 +34,8 @@ fn independent_slots_accept_only_matching_current_replies() {
     assert!(board.send(2, "c".into(), 200, |_, _| true).is_ok());
     assert_eq!(board.deadlines(), [TIMEOUT, TIMEOUT + 200]);
     assert!(board.interact(20, "edit").is_err());
+    assert!(board.interact(120, "checkSetup").is_err());
+    assert!(!board.render().iter().any(|n| n.id == 120));
     assert!(!board.receive("other", "a", "copy", Some("ok"), 300));
     assert!(!board.receive("computer", "c", "copy", Some("ok"), 300));
     assert!(board.receive("computer", "c", "paste", Some("ok"), 300));

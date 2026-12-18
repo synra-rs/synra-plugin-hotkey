@@ -4,6 +4,7 @@ use synra_plugin_sdk::{
     DeviceTarget, Outcome,
     devices::DesktopPicker,
     host,
+    peer_check::PeerCheck,
     views::{ViewEffect, ViewError},
 };
 
@@ -41,6 +42,7 @@ pub struct Board {
     editing: bool,
     moving: Option<usize>,
     devices: DesktopPicker,
+    pub(crate) check: Option<PeerCheck>,
     slots: [Slot; KEYS.len()],
     notice: Option<&'static str>,
 }
@@ -52,6 +54,7 @@ impl Board {
             editing: false,
             moving: None,
             devices: DesktopPicker::default(),
+            check: None,
             slots: Default::default(),
             notice: None,
         }
@@ -63,6 +66,7 @@ impl Board {
 
     fn reset(&mut self) {
         self.devices.deselect();
+        self.check = None;
         self.slots = Default::default();
         self.editing = false;
         self.moving = None;
@@ -73,6 +77,9 @@ impl Board {
         if self.devices.update(devices) {
             self.reset();
             self.notice = Some("所选电脑已离线或移除，请重新选择");
+        }
+        if let Some(check) = &mut self.check {
+            check.refresh(now);
         }
         for slot in &mut self.slots {
             if matches!(slot,Slot::Waiting{until,..} if *until<=now) {
@@ -88,6 +95,12 @@ impl Board {
         if denied {
             self.notice = Some("无法读取设备，请检查设备列表权限");
         }
+    }
+
+    fn waiting(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| matches!(slot, Slot::Waiting { .. }))
     }
 
     fn deadlines(&self) -> Vec<u64> {
@@ -130,10 +143,29 @@ impl Board {
                 (17, "next") => self.devices.turn(true)?,
                 _ => return Err(ViewError::Rejected),
             }
+        } else if (node, binding) == (18, "change") {
+            self.reset();
+        } else if let Some(check) = &mut self.check {
+            if (node, binding) == (25, "back") {
+                self.check = None;
+            } else {
+                let peer = self.devices.online().ok_or(ViewError::Stale)?;
+                return check.interact(&peer.id, node, binding);
+            }
         } else {
             match (node, binding) {
-                (18, "change") => self.reset(),
-                (20, "edit") if self.deadlines().is_empty() => {
+                (120, "checkSetup") if !self.waiting() => {
+                    let target = self.target().ok_or(ViewError::Stale)?;
+                    let (check, effect) = PeerCheck::begin(
+                        &target.id,
+                        "Hotkey",
+                        &[("模拟按键", crate::receiver::KEYS)],
+                    );
+                    self.notice = None;
+                    self.check = Some(check);
+                    return Ok(effect);
+                }
+                (20, "edit") if !self.waiting() => {
                     self.editing = true;
                     self.notice = None;
                 }
