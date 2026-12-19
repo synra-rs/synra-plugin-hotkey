@@ -101,7 +101,7 @@ impl Board {
                     Slot::Idle => continue,
                     Slot::Waiting {
                         reviewing: true, ..
-                    } => "请在电脑首页确认",
+                    } => "正在发送按键",
                     Slot::Waiting { .. } => "等待对端回执",
                     Slot::Finished(text) => text,
                 };

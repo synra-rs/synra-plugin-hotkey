@@ -17,6 +17,7 @@ pub enum ResultCode {
     Denied,
     Unsupported,
     Failed,
+    NoTarget,
     Busy,
     Conflict,
 }
@@ -31,6 +32,7 @@ impl ResultCode {
             Self::Denied => "denied",
             Self::Unsupported => "unsupported",
             Self::Failed => "failed",
+            Self::NoTarget => "noTarget",
             Self::Busy => "busy",
             Self::Conflict => "conflict",
         }
@@ -63,6 +65,7 @@ pub fn perform(chord: &str) -> ResultCode {
     }
     match host::platform_simulate_keys(chord) {
         Outcome::Ok(body) => admission(&body),
+        Outcome::Err(e) if e.code == "unavailable" => ResultCode::NoTarget,
         Outcome::Err(e) if e.code == "busy" => ResultCode::Busy,
         Outcome::Err(e) if matches!(e.code.as_str(), "capabilityDenied" | "capability_denied") => {
             ResultCode::Denied
